@@ -1,7 +1,7 @@
 import "../scoped-home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,9 +11,6 @@ import { knownInstallSites } from "../../src/host/install-registry.mjs";
 import { findExecutable, spawnInvocation } from "../../src/host/platform.mjs";
 
 const scriptPath = fileURLToPath(new URL("../../integrations/claude-code/statusline.sh", import.meta.url));
-
-/** The MSYS libraries Git for Windows' sh, sed, grep, wc, head, tr and cat load. */
-const MSYS_RUNTIME = ["msys-2.0.dll", "msys-iconv-2.dll", "msys-intl-8.dll", "msys-pcre-1.dll"];
 
 /**
  * A fresh, empty directory standing in for a repository, realpath-resolved:
@@ -110,16 +107,20 @@ function restrictedEnv() {
     // A copy, and the runtime beside it. These are Git for Windows' MSYS
     // tools: the loader searches for their libraries from the directory of the
     // binary it opened, so on a PATH holding nothing else a copy or a symlink
-    // alone exits 0xC0000135, DLL not found. Measured with `ldd` on 2026-09-21:
-    // the seven tools need exactly these four between them. Copying rather
-    // than widening the PATH is what keeps the fixture a directory holding
-    // only what the no-jq path may use — which is the whole point of it.
+    // alone exits 0xC0000135, DLL not found. Every MSYS library there comes
+    // along, because which ones a tool loads is Git's to change: a list of
+    // four measured on 2026-09-21 failed on 2026-12-16 under Git 2.56.1.
+    // Copying rather than widening the PATH is what keeps the fixture a
+    // directory holding only what the no-jq path may use.
     copyFileSync(source, join(binDir, basename(source)));
-    for (const library of MSYS_RUNTIME) {
-      const from = join(dirname(source), library);
+    for (const library of readdirSync(dirname(source)).filter((file) => /^msys-.*\.dll$/iu.test(file))) {
       const to = join(binDir, library);
-      if (existsSync(from) && !existsSync(to)) copyFileSync(from, to);
+      if (!existsSync(to)) copyFileSync(join(dirname(source), library), to);
     }
+    // The script swallows a tool that never starts and prints an empty line,
+    // so the fixture names the tool here instead.
+    const probe = spawnSync(join(binDir, basename(source)), ["--version"], { encoding: "utf8", env: { ...process.env, PATH: binDir } });
+    assert.equal(probe.status, 0, `${name} does not run from the restricted PATH: exit ${probe.status} ${probe.stderr}`);
   }
   return { binDir, env: { ...process.env, PATH: binDir } };
 }
