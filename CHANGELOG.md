@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.33.1](https://github.com/feliperun/faberun/compare/v0.33.0...v0.33.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **engine:** wait out a quota window and stop asking the judge twice ([#109](https://github.com/feliperun/faberun/issues/109)) ([4f87790](https://github.com/feliperun/faberun/commit/4f877901e199f051113105ecad57d9318af48f00))
+
 ## [0.33.0](https://github.com/feliperun/faberun/compare/v0.32.0...v0.33.0) (2026-12-16)
 
 
