@@ -525,9 +525,12 @@ Related: `faberun status`, `faberun campaign list`, `faberun campaign show`.
 faberun bulk-read [--question <value>] [--paths <a>...] [--json]
 ```
 Ask one question about many files without the corpus entering the asking
-context: the exact bytes are packed into one temp file, a delegated runtime
-reads it, and only the bullets come back. It refuses a corpus below the
-delegation floor or one no declared context window holds.
+context: the files are packed into one temp file with every line numbered, a
+delegated runtime reads it, and only the bullets come back, citing each file's
+own lines. It refuses a corpus below 350 lines or one no declared context
+window holds. A Claude worker denied a whole-file read is pointed here when it
+can run the command: a runtime that executes commands, lists
+`DEEPSEEK_API_KEY` in its own `envPassthrough`, and finds `fx` on `PATH`.
 
 | Flag | Value | Effect | Default |
 | --- | --- | --- | --- |

@@ -1,8 +1,8 @@
 /**
  * One question about many files, answered without the files ever entering the
- * asking context: the exact bytes are packed into a single temp file, a
- * delegated provider reads that one file and answers in bullets, and only the
- * bullets come back. Packing, table-driven delegation routing, and the
+ * asking context: the files are packed, with every line numbered, into a single
+ * temp file, a delegated provider reads that one file and answers in bullets,
+ * and only the bullets come back. Packing, table-driven delegation routing, and the
  * usage.jsonl accounting of a delegation live here because all three are
  * engine work; the CLI shape belongs to cli.mjs and the command build to the
  * adapter registry.
@@ -13,11 +13,13 @@ import { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DECLARED_MODEL_CATALOGUES, stableJsonDocument } from "../harnesses/catalogue.mjs";
-import { READ_LINE_LIMIT, normalizeProviderResult, providerCommand } from "../harnesses/index.mjs";
+import { getHarness, normalizeProviderResult, providerCommand, resolvePermissionExecution } from "../harnesses/index.mjs";
 import { appendUsageRecord, emptyUsage, priceUsage } from "../run/usage.mjs";
 import { errorMessage, fail } from "../util.mjs";
-import { spawnInvocation } from "../host/platform.mjs";
+import { findExecutable, spawnInvocation } from "../host/platform.mjs";
+import { DELEGATION_LINE_FLOOR } from "../host/tool-policy-decisions.mjs";
 import { DISCOVERY_RUNTIME_DEFINITIONS } from "./runtime-discovery.mjs";
+import { envKeyNames, workerEnvironment } from "./worker-env.mjs";
 
 /** Fixed-size copy buffer: the pack is built through this, never through a corpus-sized string. */
 const CHUNK_BYTES = 64 * 1024;
@@ -44,10 +46,15 @@ const DELEGATION_TIMEOUT_MS = 300_000;
 /** @typedef {{status: "done"|"refused"|"failed", result: string|null, runtimeId: string|null, usage: {inputTokens: number|null, outputTokens: number|null, cacheReadInputTokens: number|null}|null, costUsd: number|null, costProvenance?: "priced", reason: string|null, error: {code: string, message: string}|null}} BulkReadResult */
 
 /**
- * Copy every path's exact bytes into one pack file through a fixed-size chunk
- * buffer — header, byte-a-byte content, footer, no inserted newlines — so no
- * buffer or string the size of the corpus is ever allocated. Line counts cover
- * content only, the way the delegation floor is measured.
+ * Copy every path into one pack file through a fixed-size chunk buffer —
+ * header, content, footer, no inserted newlines — so no buffer or string the
+ * size of the corpus is ever allocated. Line counts cover content only, the
+ * way the delegation floor is measured.
+ *
+ * The one change to the content is each line's number in its own file. The
+ * reader's tools number the pack, and measured 2026-12-15 over a five-file
+ * corpus the answer cited those numbers in 5 of 6 runs (line 902 for a symbol
+ * on line 120 of the second file); with the numbers in the text, in none of 6.
  *
  * @param {string[]} paths
  * @param {string} packPath
@@ -55,6 +62,7 @@ const DELEGATION_TIMEOUT_MS = 300_000;
  */
 export function writeBulkReadPack(paths, packPath) {
   const chunk = Buffer.alloc(CHUNK_BYTES);
+  const newline = 0x0a;
   const out = openSync(packPath, "wx", 0o600);
   let bytes = 0;
   let lines = 0;
@@ -65,11 +73,22 @@ export function writeBulkReadPack(paths, packPath) {
       const fd = openSync(path, "r");
       try {
         let read;
+        let line = 0;
+        let atLineStart = true;
         while ((read = readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+          /** @type {Buffer[]} */
+          const pieces = [];
+          let copied = 0;
           for (let index = 0; index < read; index += 1) {
-            if (chunk[index] === 0x0a) lines += 1;
+            if (atLineStart) {
+              pieces.push(chunk.subarray(copied, index), Buffer.from(`${line += 1}\t`));
+              copied = index;
+            }
+            atLineStart = chunk[index] === newline;
+            if (atLineStart) lines += 1;
           }
-          bytes += writeSync(out, chunk, 0, read);
+          pieces.push(chunk.subarray(copied, read));
+          bytes += writeSync(out, Buffer.concat(pieces));
         }
       } finally {
         closeSync(fd);
@@ -136,8 +155,10 @@ function selectBulkReadRuntime(runtimes, corpusTokens) {
 function delegationPrompt(packPath, files, question) {
   return [
     `Answer one question about ${files} files packed into one file.`,
-    `Read ${packPath}. It holds each file's exact bytes wrapped as <file path="...">…</file>.`,
-    "Answer with bullets only. Every bullet starts with the exact symbol name or file:line number it concerns. No greeting, no prose.",
+    `Read ${packPath}. It holds each file wrapped as <file path="...">…</file>, and every line starts with its own number in that file and a tab.`,
+    "Cite a location as path:line with that number, never with a line number of the packed file.",
+    "Answer with bullets only. Every bullet starts with the exact symbol name or path:line it concerns. No greeting, no prose.",
+    "If the files do not contain what the question asks about, say so instead of guessing.",
     `Question: ${question}`,
   ].join("\n");
 }
@@ -269,6 +290,28 @@ function accountDelegation(runtimeId, runtime, envelope, priced, observation) {
   }), { runtime });
 }
 
+/**
+ * Whether a worker on this runtime could run `bulk-read` itself: its mode
+ * executes commands, it has a shell tool, and the environment the gate gives it
+ * holds the credential and the binary of the route a small corpus takes. A
+ * Claude worker's environment drops `DEEPSEEK_API_KEY` unless the runtime's
+ * `envPassthrough` names it, and a suggested command that can only fail costs
+ * the turn more than the read it replaces.
+ *
+ * @param {HarnessRuntime} runtime
+ * @param {Record<string, string|undefined>} [source]
+ * @returns {boolean}
+ */
+export function workerCanDelegateReads(runtime, source = process.env) {
+  if (!resolvePermissionExecution(runtime).executes) return false;
+  if (runtime.tools && !runtime.tools.includes("Bash")) return false;
+  const runtimeId = selectBulkReadRuntime(DISCOVERY_RUNTIME_DEFINITIONS, 0);
+  if (!runtimeId) return false;
+  const route = DISCOVERY_RUNTIME_DEFINITIONS[runtimeId];
+  const env = workerEnvironment(runtime, undefined, source);
+  return envKeyNames(route).every((name) => Boolean(env[name])) && findExecutable(getHarness(route.harness).executable(route)) !== null;
+}
+
 /** @param {string} reason @returns {BulkReadResult} */
 function refused(reason) {
   return { status: "refused", result: null, runtimeId: null, usage: null, costUsd: null, reason, error: null };
@@ -295,8 +338,8 @@ export async function bulkRead(options) {
   const packPath = join(directory, "corpus.pack");
   try {
     const pack = writeBulkReadPack(paths, packPath);
-    if (pack.lines < READ_LINE_LIMIT) {
-      return refused(`corpus is ${pack.lines} lines across ${pack.files} files, below the ${READ_LINE_LIMIT}-line delegation floor — read the files directly`);
+    if (pack.lines < DELEGATION_LINE_FLOOR) {
+      return refused(`corpus is ${pack.lines} lines across ${pack.files} files, below the ${DELEGATION_LINE_FLOOR}-line delegation floor — read the files directly`);
     }
     const corpusTokens = Math.ceil(pack.bytes / CORPUS_BYTES_PER_TOKEN);
     const runtimeId = selectBulkReadRuntime(runtimes, corpusTokens);

@@ -1,10 +1,11 @@
 import "../scoped-home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hookCommand, hookSettings } from "../../src/host/tool-policy-hook.mjs";
+import { HOOK_PATH, hookCommand, hookSettings } from "../../src/host/tool-policy-hook.mjs";
 import { READ_ONLY_TOOLS, WRITE_SCOPE_FIELDS, bashReadDecision, readThresholdDecision, writeScopeDecision } from "../../src/host/tool-policy-decisions.mjs";
 import { DEFAULT_CLAUDE_TOOLS } from "../../src/harnesses/claude/index.mjs";
 import { harnessCapabilities, providerCommand } from "../../src/harnesses/index.mjs";
@@ -241,4 +242,39 @@ test("tool policy read byte threshold: a file of few long lines is denied by siz
   );
   const command = hookCommand({ ...policy, foregroundOnly: false, maxToolOutputBytes: null, workspace, writeFiles: [], writeRoots: [] });
   assert.ok(command.includes("'--max-read-bytes' '32768'"), `the hook command carries the byte threshold: ${command}`);
+});
+
+test("a denied read names the delegated read when the worker can run it", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "runner-tool-policy-delegate-"));
+  const large = join(workspace, "it's large.txt");
+  const wide = join(workspace, "wide.txt");
+  writeFileSync(large, fileWithLines(2000));
+  writeFileSync(wide, `${"x".repeat(40 * 1024)}\n`);
+  const policy = { maxReadLines: 1500, maxReadBytes: 32 * 1024, delegateReads: true };
+  /** @param {string} file_path @param {Parameters<typeof readThresholdDecision>[0]} [using] */
+  const reason = (file_path, using = policy) => String(readThresholdDecision(using, { tool_name: "Read", tool_input: { file_path } })?.hookSpecificOutput.permissionDecisionReason);
+
+  const named = reason(large);
+  assert.match(named, /offset and limit/u, "an edit still needs the exact lines");
+  assert.match(named, /faberun\.mjs' bulk-read --question /u);
+  assert.ok(named.includes("it'\\''s large.txt'"), `the path is quoted for the shell: ${named}`);
+  const viaBash = bashReadDecision(policy, { tool_name: "Bash", tool_input: { command: `cat ${join(workspace, "wide.txt")}` } });
+  assert.match(String(viaBash?.hookSpecificOutput.permissionDecisionReason), /read denied/u);
+
+  assert.doesNotMatch(reason(wide), /bulk-read/u, "a corpus under the delegation floor would be refused, so it is not suggested");
+  assert.doesNotMatch(reason(large, { ...policy, delegateReads: false }), /bulk-read/u, "a worker that cannot run it is not told to");
+});
+
+test("the delegated read travels from the policy to the hook process", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "runner-tool-policy-delegate-wire-"));
+  const large = join(workspace, "large.txt");
+  writeFileSync(large, fileWithLines(2000));
+  const policy = { foregroundOnly: true, maxToolOutputBytes: 8192, workspace, writeFiles: [], writeRoots: [], maxReadLines: 1500 };
+  assert.match(hookCommand({ ...policy, delegateReads: true }), /'--delegate-reads'/u);
+  assert.doesNotMatch(hookCommand(policy), /delegate-reads/u);
+  const payload = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: large } });
+  /** @param {string[]} flags */
+  const answer = (flags) => execFileSync(process.execPath, [HOOK_PATH, "--max-read-lines", "1500", ...flags], { input: payload, encoding: "utf8" });
+  assert.match(answer(["--delegate-reads"]), /bulk-read/u);
+  assert.doesNotMatch(answer([]), /bulk-read/u);
 });

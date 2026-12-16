@@ -1,12 +1,12 @@
 import "../scoped-home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import { bulkRead, writeBulkReadPack } from "../../src/engine/bulk-read.mjs";
-import { READ_LINE_LIMIT } from "../../src/harnesses/index.mjs";
+import { bulkRead, workerCanDelegateReads, writeBulkReadPack } from "../../src/engine/bulk-read.mjs";
+import { DELEGATION_LINE_FLOOR } from "../../src/host/tool-policy-decisions.mjs";
 
 // The replay harness stands in for the provider, so no test here spends a token.
 
@@ -87,7 +87,7 @@ test("bulk read structured output", async () => {
   ]);
   const result = await bulkRead({
     question: "where does the corpus get packed?",
-    paths: [writeCorpusFile(directory, "corpus.txt", READ_LINE_LIMIT + 100)],
+    paths: [writeCorpusFile(directory, "corpus.txt", DELEGATION_LINE_FLOOR + 100)],
     runtimes: { answering: replayRuntime(recording) },
   });
   assert.deepEqual(result, {
@@ -133,7 +133,7 @@ test("bulk read routing is table driven", async () => {
     mid: { ...replayRuntime(recordings.mid), tier: 1, costRank: 2 },
     cheap: { ...replayRuntime(recordings.cheap), tier: 1, costRank: 1 },
   };
-  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", READ_LINE_LIMIT + 1)], runtimes });
+  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", DELEGATION_LINE_FLOOR + 1)], runtimes });
   assert.equal(result.runtimeId, "cheap", "routing follows tier then costRank, never declaration order or a model name");
   assert.equal(readFileSync(`${recordings.cheap}.cursor`, "utf8"), "1\n");
   assert.equal(existsSync(`${recordings.strong}.invocations.jsonl`), false, "the tier-2 runtime was never invoked");
@@ -143,7 +143,7 @@ test("bulk read routing is table driven", async () => {
   // the route; glm-5.3-flash declares a 200_000-token window, and this corpus
   // estimates well past it.
   const wideCorpus = join(directory, "wide.txt");
-  writeFileSync(wideCorpus, `${"x".repeat(600)}\n`.repeat(READ_LINE_LIMIT + 500));
+  writeFileSync(wideCorpus, `${"x".repeat(600)}\n`.repeat(2_000));
   const refused = await bulkRead({
     question: "q",
     paths: [wideCorpus],
@@ -176,7 +176,7 @@ test("done-when 1: a priced successful bulk read carries costProvenance priced o
   const runtime = pricedReplayRuntime(recording, { inputPerMTok: 1.0, cachedInputPerMTok: 0.1, outputPerMTok: 3.0 });
   process.env.FABERUN_RUN_DIR = runDir;
   process.env.FABERUN_NODE_ID = "priced-node";
-  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", READ_LINE_LIMIT + 1)], runtimes: { deleg: runtime } });
+  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", DELEGATION_LINE_FLOOR + 1)], runtimes: { deleg: runtime } });
   assert.equal(result.status, "done", result.error?.message);
   assert.equal(result.costUsd, 1.65);
   assert.equal(result.costProvenance, "priced");
@@ -206,7 +206,7 @@ test("done-when 2: a priced failed delegation result also carries costProvenance
   const runtime = pricedReplayRuntime(recording, { inputPerMTok: 1.0, cachedInputPerMTok: 0.1, outputPerMTok: 3.0 });
   process.env.FABERUN_RUN_DIR = runDir;
   process.env.FABERUN_NODE_ID = "failed-node";
-  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", READ_LINE_LIMIT + 1)], runtimes: { deleg: runtime } });
+  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", DELEGATION_LINE_FLOOR + 1)], runtimes: { deleg: runtime } });
   assert.equal(result.status, "failed");
   assert.equal(result.costUsd, 1.65);
   assert.equal(result.costProvenance, "priced", "a failed delegation is priced exactly like a successful one");
@@ -225,7 +225,7 @@ test("done-when 3: a provider-reported cost leaves the result's provenance absen
   ]);
   process.env.FABERUN_RUN_DIR = runDir;
   process.env.FABERUN_NODE_ID = "provider-node";
-  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", READ_LINE_LIMIT + 1)], runtimes: { deleg: replayRuntime(recording) } });
+  const result = await bulkRead({ question: "q", paths: [writeCorpusFile(directory, "corpus.txt", DELEGATION_LINE_FLOOR + 1)], runtimes: { deleg: replayRuntime(recording) } });
   assert.equal(result.status, "done", result.error?.message);
   assert.equal(result.costUsd, 0.0005);
   assert.equal(Object.hasOwn(result, "costProvenance"), false, "a provider-reported number never assigns the literal provider on a fresh result");
@@ -243,7 +243,7 @@ test("bulk read usage accounted", async () => {
     { envelope: doneEnvelope("bulk-read.mjs:1 — accounted", { inputTokens: 9, outputTokens: 4, cacheReadInputTokens: 2 }, 0.0005) },
     { envelope: doneEnvelope("bulk-read.mjs:1 — unaccounted") },
   ]);
-  const corpus = writeCorpusFile(directory, "corpus.txt", READ_LINE_LIMIT + 1);
+  const corpus = writeCorpusFile(directory, "corpus.txt", DELEGATION_LINE_FLOOR + 1);
   const runtimes = { deleg: replayRuntime(recording) };
   process.env.FABERUN_RUN_DIR = runDir;
   process.env.FABERUN_NODE_ID = "delegating-node";
@@ -273,26 +273,40 @@ test("bulk read usage accounted", async () => {
   restore();
 });
 
-test("bulk read byte fidelity", () => {
+test("bulk read pack numbers every line inside its own file and changes no other byte", () => {
   const directory = mkdtempSync(join(tmpdir(), "bulk-read-fidelity-"));
   const crlfUtf8 = join(directory, "crlf-utf8.txt");
   const noTrailingNewline = join(directory, "no-newline.txt");
   const trailingNewline = join(directory, "newline.txt");
+  const empty = join(directory, "empty.txt");
   writeFileSync(crlfUtf8, Buffer.from("alpha\r\nbeta café ✨\r\ngamma", "utf8"));
   writeFileSync(noTrailingNewline, Buffer.from("no final newline", "utf8"));
   writeFileSync(trailingNewline, Buffer.from("ends with one\n", "utf8"));
-  const paths = [crlfUtf8, noTrailingNewline, trailingNewline];
+  writeFileSync(empty, "");
   const packPath = join(directory, "corpus.pack");
-  const pack = writeBulkReadPack(paths, packPath);
-  const expected = Buffer.concat(paths.flatMap((path) => [
-    Buffer.from(`<file path="${path}">`, "utf8"),
-    readFileSync(path),
-    Buffer.from("</file>", "utf8"),
-  ]));
+  const pack = writeBulkReadPack([crlfUtf8, noTrailingNewline, trailingNewline, empty], packPath);
+  const expected = Buffer.from([
+    `<file path="${crlfUtf8}">1\talpha\r\n2\tbeta café ✨\r\n3\tgamma</file>`,
+    `<file path="${noTrailingNewline}">1\tno final newline</file>`,
+    `<file path="${trailingNewline}">1\tends with one\n</file>`,
+    `<file path="${empty}"></file>`,
+  ].join(""), "utf8");
   assert.deepEqual(readFileSync(packPath), expected);
   assert.equal(pack.lines, 3, "two CRLF lines plus one LF line; headers and footers never add one");
   assert.equal(pack.bytes, expected.length);
-  assert.equal(pack.files, 3);
+  assert.equal(pack.files, 4);
+});
+
+test("bulk read pack keeps counting across the copy buffer, and splits no character", () => {
+  const directory = mkdtempSync(join(tmpdir(), "bulk-read-chunks-"));
+  const path = join(directory, "long.txt");
+  // Three-byte characters in lines of a length coprime with the 64 KiB buffer,
+  // so both a character and a line start fall across its boundary.
+  const lines = Array.from({ length: 3_000 }, (_, index) => `${"✨".repeat(17)}${index}`);
+  writeFileSync(path, `${lines.join("\n")}\n`);
+  const packPath = join(directory, "corpus.pack");
+  writeBulkReadPack([path], packPath);
+  assert.equal(readFileSync(packPath, "utf8"), `<file path="${path}">${lines.map((line, index) => `${index + 1}\t${line}\n`).join("")}</file>`);
 });
 
 test("bulk read refuses small files", async () => {
@@ -302,22 +316,44 @@ test("bulk read refuses small files", async () => {
   const result = await bulkRead({
     question: "q",
     paths: [
-      writeCorpusFile(directory, "half-a.txt", 1_000),
-      writeCorpusFile(directory, "half-b.txt", READ_LINE_LIMIT - 1_001),
+      writeCorpusFile(directory, "half-a.txt", 200),
+      writeCorpusFile(directory, "half-b.txt", DELEGATION_LINE_FLOOR - 201),
     ],
     runtimes: { answering: replayRuntime(recording) },
   });
   assert.equal(result.status, "refused");
-  assert.match(result.reason ?? "", new RegExp(String(READ_LINE_LIMIT), "u"));
+  assert.match(result.reason ?? "", new RegExp(String(DELEGATION_LINE_FLOOR), "u"));
   assert.match(result.reason ?? "", /directly/u);
   assert.equal(existsSync(`${recording}.invocations.jsonl`), false, "a refused delegation invokes no provider");
 
   // At exactly the floor the corpus is not below it: the delegation runs.
   const boundary = await bulkRead({
     question: "q",
-    paths: [writeCorpusFile(directory, "boundary.txt", READ_LINE_LIMIT)],
+    paths: [writeCorpusFile(directory, "boundary.txt", DELEGATION_LINE_FLOOR)],
     runtimes: { answering: replayRuntime(recording) },
   });
   assert.equal(boundary.status, "done", boundary.reason ?? boundary.error?.message);
   restore();
+});
+
+test("a worker is told to delegate a read only when the delegation could start", () => {
+  // Every case but one differs from the working one by a single fact, so each
+  // fact is what decides its case.
+  const bin = mkdtempSync(join(tmpdir(), "bulk-read-reach-"));
+  const path = process.env.PATH;
+  const source = { PATH: bin, DEEPSEEK_API_KEY: "synthetic" };
+  const worker = { harness: "claude", model: "m", permissionMode: "bypassPermissions", envPassthrough: ["DEEPSEEK_API_KEY"] };
+  try {
+    process.env.PATH = bin;
+    assert.equal(workerCanDelegateReads(worker, source), false, "the route's provider binary is not installed");
+    writeFileSync(join(bin, "fx"), "");
+    chmodSync(join(bin, "fx"), 0o755);
+    assert.equal(workerCanDelegateReads(worker, source), true);
+    assert.equal(workerCanDelegateReads({ ...worker, envPassthrough: [] }, source), false, "the worker's environment drops a key nothing names");
+    assert.equal(workerCanDelegateReads(worker, { PATH: bin }), false, "the controller does not hold the key");
+    assert.equal(workerCanDelegateReads({ ...worker, permissionMode: "acceptEdits" }, source), false, "headless acceptEdits denies Bash");
+    assert.equal(workerCanDelegateReads({ ...worker, tools: ["Read", "Edit"] }, source), false, "no Bash tool to run the command with");
+  } finally {
+    process.env.PATH = path;
+  }
 });

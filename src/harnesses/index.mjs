@@ -80,11 +80,12 @@ const CAPABILITY_NAMES = new Set([
  * `foregroundOnly` rejects background tool invocations,
  * `maxToolOutputBytes` bounds each tool result head-plus-tail, `workspace`
  * names the attempt's working directory, `writeFiles`/`writeRoots` carry the
- * node's declared write scope, and `maxReadLines` bounds a whole-file read.
+ * node's declared write scope, `maxReadLines` bounds a whole-file read, and
+ * `delegateReads` says the worker can run the `bulk-read` a denied read names.
  * Claude-compatible adapters enforce it through hook settings; an adapter
  * that cannot prove enforcement must never receive it.
  *
- * @typedef {{foregroundOnly: boolean, maxToolOutputBytes: number|null, workspace: string, writeFiles: string[], writeRoots: string[], maxReadLines: number|null, maxReadBytes?: number|null}} ToolPolicy
+ * @typedef {{foregroundOnly: boolean, maxToolOutputBytes: number|null, workspace: string, writeFiles: string[], writeRoots: string[], maxReadLines: number|null, maxReadBytes?: number|null, delegateReads?: boolean}} ToolPolicy
  */
 
 /** Line count above which a whole-file read is denied by the tool policy hook. */

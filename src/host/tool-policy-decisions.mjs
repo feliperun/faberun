@@ -22,6 +22,7 @@
  */
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 /**
  * Tool name to the payload field carrying the path it would write.
@@ -37,6 +38,18 @@ export const WRITE_SCOPE_FIELDS = { Write: "file_path", Edit: "file_path", Noteb
 
 /** Tools the adapter offers that cannot write, so their absence above is correct. */
 export const READ_ONLY_TOOLS = new Set(["Read", "Bash", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite", "Task"]);
+
+/**
+ * Corpus line count below which `bulk-read` refuses to delegate, kept beside
+ * the denial that suggests it so the hook never names a command that would
+ * refuse. Lowered from 1500 on 2026-12-15: at 1500, 9 of 27 benchmark
+ * questions over 740 to 1,405 lines were refused, and the same questions
+ * delegated by a 350-line plugin were all answered correctly.
+ */
+export const DELEGATION_LINE_FLOOR = 350;
+
+/** The CLI this hook ships with: a worker's PATH may hold another version, or none. */
+const CLI_PATH = fileURLToPath(new URL("../../bin/faberun.mjs", import.meta.url));
 
 /** Bash commands that read a whole file by default. */
 const WHOLE_FILE_READERS = new Set(["cat", "less", "more"]);
@@ -117,7 +130,7 @@ function writeScopeDenialReason(writeFiles, writeRoots) {
   return `write denied: this path is outside the declared write scope. Declared write paths: ${shown.join(", ")}${remainder}. Write only to one of those.`;
 }
 
-/** @typedef {{maxReadLines: number|null, maxReadBytes?: number|null}} ReadPolicy */
+/** @typedef {{maxReadLines: number|null, maxReadBytes?: number|null, delegateReads?: boolean}} ReadPolicy */
 
 /**
  * DECISION 2: deny a `Read` call that would read an entire file above
@@ -139,7 +152,7 @@ export function readThresholdDecision(policy, payload) {
   if (record.offset !== undefined || record.limit !== undefined) return null;
   const rawPath = record.file_path;
   if (typeof rawPath !== "string" || !rawPath) return null;
-  return wholeFileDenial(rawPath, thresholds, false);
+  return wholeFileDenial(rawPath, thresholds, false, policy.delegateReads === true);
 }
 
 /**
@@ -162,18 +175,24 @@ function readThresholds(policy) {
  * @param {string} path
  * @param {{lines: number|null, bytes: number|null}} thresholds
  * @param {boolean} viaBash
+ * @param {boolean} delegate
  * @returns {{hookSpecificOutput: Record<string, unknown>}|null}
  */
-function wholeFileDenial(path, thresholds, viaBash) {
+function wholeFileDenial(path, thresholds, viaBash, delegate) {
   if (thresholds.bytes !== null) {
     const bytes = fileBytes(path);
-    if (bytes !== null && bytes > thresholds.bytes) return denyPreTool(readBytesDenialReason(bytes, thresholds.bytes, viaBash));
+    if (bytes !== null && bytes > thresholds.bytes) return denyPreTool(`read denied: this file is ${bytes} bytes, above the ${thresholds.bytes}-byte read threshold; ${readRetryHint(path, viaBash, delegate)}.`);
   }
   if (thresholds.lines !== null) {
     const lines = countLines(path);
-    if (lines !== null && lines > thresholds.lines) return denyPreTool(readThresholdDenialReason(lines, thresholds.lines, viaBash));
+    if (lines !== null && lines > thresholds.lines) return denyPreTool(`read denied: this file has ${lines} lines, above the ${thresholds.lines}-line read threshold; ${readRetryHint(path, viaBash, delegate)}.`);
   }
   return null;
+}
+
+/** @param {string} value @returns {string} */
+export function shellQuote(value) {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /** @param {string} path @returns {number|null} the size of a regular file, else null */
@@ -208,11 +227,12 @@ export function bashReadDecision(policy, payload) {
   const tokens = command.trim().split(/\s+/u);
   const program = basename(tokens[0] ?? "");
   const args = tokens.slice(1);
+  const delegate = policy.delegateReads === true;
   if (WHOLE_FILE_READERS.has(program)) {
-    return bashTargetDenial(args, thresholds);
+    return bashTargetDenial(args, thresholds, delegate);
   }
   if (BOUNDED_BY_DEFAULT_READERS.has(program) && !hasExplicitLimit(args)) {
-    return bashTargetDenial(args, thresholds);
+    return bashTargetDenial(args, thresholds, delegate);
   }
   return null;
 }
@@ -220,12 +240,13 @@ export function bashReadDecision(policy, payload) {
 /**
  * @param {string[]} args
  * @param {{lines: number|null, bytes: number|null}} thresholds
+ * @param {boolean} delegate
  * @returns {{hookSpecificOutput: Record<string, unknown>}|null}
  */
-function bashTargetDenial(args, thresholds) {
+function bashTargetDenial(args, thresholds, delegate) {
   const target = [...args].reverse().find((token) => !token.startsWith("-"));
   if (!target) return null;
-  return wholeFileDenial(target, thresholds, true);
+  return wholeFileDenial(target, thresholds, true, delegate);
 }
 
 /**
@@ -237,27 +258,22 @@ function hasExplicitLimit(args) {
 }
 
 /**
- * @param {number} lines
- * @param {number} maxReadLines
- * @param {boolean} [viaBash]
+ * How to get past a denial. A worker that can run `bulk-read` is sent there
+ * first and to offset and limit only for what it will edit. Measured
+ * 2026-12-15: 982 stored Claude turns held no `bulk-read` call while the denial
+ * named only offset and limit, and a denial that named both with offset and
+ * limit first was answered by reading the whole file in three slices.
+ *
+ * @param {string} path
+ * @param {boolean} viaBash
+ * @param {boolean} delegate
  * @returns {string}
  */
-function readThresholdDenialReason(lines, maxReadLines, viaBash = false) {
-  return `read denied: this file has ${lines} lines, above the ${maxReadLines}-line read threshold; ${readRetryHint(viaBash)}.`;
-}
-
-/**
- * @param {number} bytes
- * @param {number} maxReadBytes
- * @param {boolean} [viaBash]
- * @returns {string}
- */
-function readBytesDenialReason(bytes, maxReadBytes, viaBash = false) {
-  return `read denied: this file is ${bytes} bytes, above the ${maxReadBytes}-byte read threshold; ${readRetryHint(viaBash)}.`;
-}
-
-/** @param {boolean} viaBash @returns {string} */
-function readRetryHint(viaBash) {
+function readRetryHint(path, viaBash, delegate) {
+  if (delegate && (countLines(path) ?? 0) >= DELEGATION_LINE_FLOOR) {
+    const command = [process.execPath, CLI_PATH].map(shellQuote).join(" ");
+    return `to understand it, ask about it instead of reading it in pieces: ${command} bulk-read --question "<question>" --paths ${shellQuote(path)}. Use the Read tool with an offset and limit only for lines you will edit or must quote exactly`;
+  }
   return viaBash
     ? "rerun with an explicit limit (head -n, tail -n) or use the Read tool with an offset and limit"
     : "reread it with an offset and limit instead of the whole file";
