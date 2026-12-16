@@ -747,10 +747,24 @@ export function statusNote(node) {
   const scope = boundedNote([scopeFindingsNote(node.scopeFindings), verificationArtifactsNote(node.verificationArtifacts)]);
   const sameProviderReview = node.sameProviderReview === true ? SAME_PROVIDER_REVIEW_LABEL : null;
   const review = reviewNote(node);
-  const detail = node.gate?.summary ?? node.error?.message ?? node.blockedBy?.join(", ") ?? (candidateVerificationActive(node) ? "candidate" : node.phase);
+  const detail = quotaWaitNote(node) ?? node.gate?.summary ?? node.error?.message ?? node.blockedBy?.join(", ") ?? (candidateVerificationActive(node) ? "candidate" : node.phase);
   const note = boundedNote([sameProviderReview, review, detail]);
   if (!scope) return note;
   return boundedNote([scope, note]);
+}
+
+/**
+ * A node sitting out a quota window reads as idle for hours, so its note says
+ * what it waits for and until when.
+ *
+ * @param {NodeSnapshot} node
+ * @returns {string|null}
+ */
+function quotaWaitNote(node) {
+  const until = node.routing?.currentOverride?.backoffUntil;
+  const last = node.routing?.history?.at(-1);
+  if (node.status !== "pending" || !until || Date.parse(until) <= Date.now() || last?.errorCode !== "quota_exhausted") return null;
+  return `waiting for ${last.runtime} quota until ${until}`;
 }
 
 /**
