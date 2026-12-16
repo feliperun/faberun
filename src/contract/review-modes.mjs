@@ -38,6 +38,9 @@ export const JUDGE_UNAVAILABLE_CODE = "judge_unavailable";
 /** Reason recorded on the re-ask an uncited gate-failing rejection spends. */
 export const UNCITED_REJECTION_REASON = "uncited judge rejection spent its one bounded re-ask";
 
+/** The reason `parseJudge` throws when a pass carries a finding its own gate fails on. */
+export const PASS_CONTRADICTION_REASON = "judge passed the node with a finding this gate fails on";
+
 /**
  * @param {unknown} value
  * @returns {value is "none"|"advisory"|"blocking"}
@@ -56,6 +59,17 @@ function isReviewMode(value) {
 export function reviewMode(gate) {
   if (!gate || gate.enabled === false) return "none";
   return isReviewMode(gate.review) ? gate.review : DEFAULT_REVIEW_MODE;
+}
+
+/**
+ * The severities that stop a node under this gate. Only a blocking review stops
+ * one, so an advisory gate fails on nothing whatever its `failOn` declares.
+ *
+ * @param {{enabled?: boolean, review?: unknown, failOn?: string[]}|false|undefined|null} gate
+ * @returns {string[]}
+ */
+export function blockingSeverities(gate) {
+  return gate && reviewMode(gate) === "blocking" ? gate.failOn ?? ["critical"] : [];
 }
 
 /**
@@ -123,8 +137,8 @@ export function reviewNote(node) {
   if (node.status === "blocked" && node.error?.code === JUDGE_UNAVAILABLE_CODE) {
     return `needs you: ${JUDGE_UNAVAILABLE_CODE.replace(/_/g, " ")}`;
   }
-  if (nodeReviewMode(node) === "advisory" && verdict?.verdict === "fail") {
-    const count = Array.isArray(verdict.findings) ? verdict.findings.length : 0;
+  if (nodeReviewMode(node) === "advisory") {
+    const count = Array.isArray(verdict?.findings) ? verdict.findings.length : 0;
     if (count > 0) return `advisory: ${count} finding${count === 1 ? "" : "s"}`;
   }
   return null;
@@ -146,6 +160,9 @@ export function judgeReaskInstruction(reason) {
   }
   if (reason === JUDGE_ENVELOPE_REASON || reason === JUDGE_FINDING_ENVELOPE_REASON) {
     return "\n\nYour previous verdict did arrive, and its content was discarded unread: it overshot the envelope the schema states. Protocol: keep the arbitration exactly as it is and re-issue the same verdict JSON inside the envelope — a shorter `summary`, and findings whose `description` and `evidence` fit their limits. Do not drop a finding to make room; shorten its prose.";
+  }
+  if (reason === PASS_CONTRADICTION_REASON) {
+    return "\n\nYour previous verdict passed the node and reported a finding at a severity this gate fails on. Protocol: the two cannot both hold. Decide which is right and re-issue the verdict JSON: fail if the finding stands at that severity, or pass with the finding at the severity it deserves. Do not drop the finding.";
   }
   return "\n\nYour previous response did not carry exactly one usable verdict. Protocol: the verdict is one JSON object matching the required schema, and it must be the only content of your final message — no prose before or after it, and no second verdict. Re-issue the verdict JSON now.";
 }

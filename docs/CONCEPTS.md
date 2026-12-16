@@ -150,11 +150,11 @@ today's environment. See
 
 The runtime that reviews a node's captured results after deterministic
 verification has run. A judge runtime is resolved from `nodes[].gate.runtime`,
-then `runtimeDefaults.judge`; an output is `pass` only with empty `findings` and
-`maxSeverity: none`. The invariant: a judge reviews recorded results and never
-re-runs them, it must resolve to a different vendor from the worker that
-actually ran the attempt, and a dead or malformed judge is a review-protocol
-defect, not a verdict. The controller enforces the no-writes half of that
+then `runtimeDefaults.judge`; a `pass` may carry findings below the severities
+its gate fails on, and a `fail` always names at least one. The invariant: a
+judge reviews recorded results and never re-runs them, it must resolve to a
+different vendor from the worker that actually ran the attempt, and a dead or
+malformed judge is a review-protocol defect, not a verdict. The controller enforces the no-writes half of that
 invariant itself, by comparing the judge's workspace before and after its
 invocation -- before any other branch can act on how the invocation closed (a
 done verdict, a provider failure, a bounded re-dispatch, or exhaustion), so a

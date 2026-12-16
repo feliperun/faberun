@@ -2,9 +2,10 @@ import { validateWorkerResult } from "../contract/worker-result.mjs";
 import { scopeFindingsPromptSection } from "../contract/scope-findings.mjs";
 import { JUDGE_ENVELOPE_REASON, JUDGE_FINDING_ENVELOPE_REASON, JUDGE_LIMITS } from "../contract/judge-envelope.mjs";
 import { RESERVED_OWNER_DECISIONS, uncoveredReservedOwnerDecisions } from "../contract/articles.mjs";
+import { PASS_CONTRADICTION_REASON, blockingSeverities } from "../contract/review-modes.mjs";
 import { harnessCapabilities } from "../harnesses/index.mjs";
 
-/** @typedef {{id: string, definitionOfDone: import("../contract/definition-of-done.mjs").DefinitionOfDoneItem[], taskPacket: {mode?: "execution"|"discovery"|"autonomous", objective: string, instructions: string[], decisions?: string[], writeFiles?: string[], writeRoots?: string[], verification: {argv: string[]}[]}}} JudgeNode */
+/** @typedef {{id: string, gate?: {enabled?: boolean, review?: unknown, failOn?: string[]}|false|null, definitionOfDone: import("../contract/definition-of-done.mjs").DefinitionOfDoneItem[], taskPacket: {mode?: "execution"|"discovery"|"autonomous", objective: string, instructions: string[], decisions?: string[], writeFiles?: string[], writeRoots?: string[], verification: {argv: string[]}[]}}} JudgeNode */
 /** @typedef {{verdict: "pass"|"fail"|"invalid_judge_output", maxSeverity: "none"|"minor"|"major"|"critical", summary: string, findings: {severity: "minor"|"major"|"critical", description: string, evidence: string}[]}} JudgeVerdict */
 
 /**
@@ -71,10 +72,16 @@ export const JUDGE_SCHEMA = {
 };
 
 /**
+ * A pass may carry findings: a judge that approves and notes a stale comment
+ * gave a usable verdict, and the note reaches the operator with it. What a pass
+ * may not carry is a finding its own gate fails on, so a caller that knows the
+ * gate passes it in.
+ *
  * @param {string} result
+ * @param {JudgeNode["gate"]} [gate]
  * @returns {JudgeVerdict}
  */
-export function parseJudge(result) {
+export function parseJudge(result, gate) {
   let parsed;
   try {
     parsed = /** @type {unknown} */ (JSON.parse(result));
@@ -115,7 +122,8 @@ export function parseJudge(result) {
     /** @type {"none"|"minor"|"major"|"critical"} */ ("none"),
   );
   if (actualMax !== maxSeverity) throw new Error("judge maxSeverity does not match findings");
-  if ((judgeVerdict === "pass") !== (maxSeverity === "none")) throw new Error("judge verdict and maxSeverity are inconsistent");
+  if (judgeVerdict === "fail" && maxSeverity === "none") throw new Error("judge verdict and maxSeverity are inconsistent");
+  if (judgeVerdict === "pass" && blockingSeverities(gate).includes(maxSeverity)) throw new Error(PASS_CONTRADICTION_REASON);
   return {
     verdict: /** @type {"pass"|"fail"} */ (judgeVerdict),
     maxSeverity: /** @type {"none"|"minor"|"major"|"critical"} */ (maxSeverity),
@@ -292,6 +300,7 @@ export function judgePrompt(node, workerResult, context = {}) {
   const operatorAnswer = typeof context.operatorAnswer === "string" && context.operatorAnswer.trim()
     ? context.operatorAnswer.trim()
     : previousAttemptOperatorAnswer(context.previousAttempt);
+  const failsOn = blockingSeverities(node.gate);
   const decisionsSection =
     `Decisions already made by the operator:\n${decisions.length ? decisions.map((decision) => `- ${decision}`).join("\n") : "- (none)"}\n\n` +
     `Reserved owner decisions (the repository owner alone decides these):\n${RESERVED_OWNER_DECISIONS.map((decision) => `- ${decision}`).join("\n")}\n\n` +
@@ -309,8 +318,10 @@ export function judgePrompt(node, workerResult, context = {}) {
     `Controller verification:\n${JSON.stringify(verificationResult)}\n\n` +
     (scopeSection ? `${scopeSection}\n\n` : "") +
     "Return only the JSON object required by the output schema, with every field present: a verdict with nothing to report still carries `findings: []`, never an omitted key. The verdict is a record, not a report: keep `summary` within " + JUDGE_LIMITS.summaryBytes + " bytes, use at most " + JUDGE_LIMITS.findings + " findings, and keep each finding's `description` within " + JUDGE_LIMITS.descriptionBytes + " bytes and its `evidence` within " + JUDGE_LIMITS.evidenceBytes + " bytes. A verdict that overshoots this envelope is rejected unread, however sound the arbitration. Evidence must be concrete. " +
-    "Use verdict pass only when findings is empty and maxSeverity is none. " +
-    "Use verdict fail whenever findings is non-empty, including advisory findings below failOn. " +
+    (failsOn.length ? `This gate fails on: ${failsOn.join(", ")}. ` : "This gate is advisory and fails on no severity. ") +
+    "Set maxSeverity to the highest severity in findings, or none when findings is empty. " +
+    "Use verdict fail when an item is not satisfied, with at least one finding that says why. " +
+    "An observation that leaves every item satisfied does not turn a pass into a fail: keep verdict pass and report it in findings as minor. " +
     (node.definitionOfDone.length
       ? "Arbitrate only the judgment items; deterministic items are already proven by the controller and must not be re-arbitrated. " +
         "Use pass only when every judgment item is satisfied. Every finding must cite the id of the judgment item it addresses; a fail verdict whose findings cite no id is a protocol failure."

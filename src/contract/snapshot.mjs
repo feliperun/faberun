@@ -412,8 +412,9 @@ function validateGateResult(value, label) {
   }
   if (actualMax !== maxSeverity) throw new TypeError(`${label}.maxSeverity does not match findings`);
   // An invalid verdict is not a pass, yet it records no severity either: only a
-  // real arbitrated verdict is held to the pass/none pairing.
-  if (verdict !== "invalid_judge_output" && (verdict === "pass") !== (maxSeverity === "none")) {
+  // real fail is held to naming what it failed on. A pass may carry findings
+  // below its gate's threshold; `parseJudge` holds that line at the boundary.
+  if (verdict === "fail" && maxSeverity === "none") {
     throw new TypeError(`${label}.verdict and maxSeverity are inconsistent`);
   }
 }
