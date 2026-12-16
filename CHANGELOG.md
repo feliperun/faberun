@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.33.0](https://github.com/feliperun/faberun/compare/v0.32.0...v0.33.0) (2026-12-16)
+
+
+### Features
+
+* **engine:** bring the delegated read within a worker's reach ([#106](https://github.com/feliperun/faberun/issues/106)) ([ee13490](https://github.com/feliperun/faberun/commit/ee13490ae7dbe9ed21a73f6b5f82f7037c4790c8))
+
 ## [0.32.0](https://github.com/feliperun/faberun/compare/v0.31.0...v0.32.0) (2026-10-03)
 
 
