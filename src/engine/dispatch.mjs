@@ -38,6 +38,7 @@ import { deterministicGate, judgeReaskReason, judgeRequired, judgeSkippedByScope
 import { emptyScope, persistedScopeBoundary, workerScope } from "./scope.mjs";
 import { hasOperationIntent, hasOperationSettlement, operationNeedsRecovery, operationNextState, persistInvocationIntent, providerReceipts, settleInvocation } from "../run/operations.mjs";
 import { invocationCost, invocationUsage, priceUsage } from "../run/usage.mjs";
+import { workerCanDelegateReads } from "./bulk-read.mjs";
 import { logPaths, startProcess } from "./process.mjs";
 import { readBoundedTail } from "./transcript.mjs";
 import { mkdirSync, statSync } from "node:fs";
@@ -149,6 +150,7 @@ function workerToolPolicy(runtime, node, workspace) {
     writeRoots: node.taskPacket.writeRoots ?? [],
     maxReadLines: READ_LINE_LIMIT,
     maxReadBytes: READ_BYTE_LIMIT,
+    delegateReads: workerCanDelegateReads(runtime),
   };
 }
 /**

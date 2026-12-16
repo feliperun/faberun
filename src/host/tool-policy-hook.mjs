@@ -9,9 +9,10 @@
  *   outside the declared write scope; a whole-file `Read`, or the same read
  *   done through `Bash` (`cat`/`less`/`more`, or `head`/`tail` with no
  *   explicit limit), above `--max-read-lines` or `--max-read-bytes`. Every denial reason tells the
- *   model how to retry. The write-scope and read-threshold judgment calls
- *   live in `tool-policy-decisions.mjs`; this module is the argv wiring and
- *   event dispatch, not the decisions themselves.
+ *   model how to retry; with `--delegate-reads` a denied read also names `bulk-read`.
+ *   The write-scope and read-threshold judgment calls live in
+ *   `tool-policy-decisions.mjs`; this module is the argv wiring and event
+ *   dispatch, not the decisions themselves.
  * - PostToolUse bounds the textual evidence of a Bash result to at most
  *   `--max-tool-output-bytes` UTF-8 bytes, keeping head and tail; small
  *   results are emitted unchanged (no output at all leaves them untouched).
@@ -32,7 +33,7 @@ import { realpathSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { TOOL_OUTPUT_LIMIT_BYTES, truncateToolOutput } from "../harnesses/exec-jsonl/index.mjs";
-import { bashReadDecision, readThresholdDecision, writeScopeDecision } from "./tool-policy-decisions.mjs";
+import { bashReadDecision, readThresholdDecision, shellQuote, writeScopeDecision } from "./tool-policy-decisions.mjs";
 
 /** Absolute path of this hook, embedded in generated settings. */
 export const HOOK_PATH = fileURLToPath(import.meta.url);
@@ -47,7 +48,7 @@ export const PRE_TOOL_MATCHER = ["Bash", ...BACKGROUND_OUTPUT_TOOLS, "Write", "E
 export const FOREGROUND_ONLY_DENIAL = "background tool invocation denied by the foreground-only tool policy; rerun the tool in the foreground and wait for it to finish";
 
 /** The policy shape as parsed off argv: `workspace` is null when the flag was omitted, unlike the always-populated {@link import("../harnesses/index.mjs").ToolPolicy} the engine builds.
- * @typedef {{foregroundOnly: boolean, maxToolOutputBytes: number, workspace: string|null, writeFiles: string[], writeRoots: string[], maxReadLines: number|null, maxReadBytes: number|null}} ParsedPolicy
+ * @typedef {{foregroundOnly: boolean, maxToolOutputBytes: number, workspace: string|null, writeFiles: string[], writeRoots: string[], maxReadLines: number|null, maxReadBytes: number|null, delegateReads: boolean}} ParsedPolicy
  */
 
 /**
@@ -63,6 +64,7 @@ function parsePolicy(argv) {
     "write-root": { type: "string", multiple: true, default: [] },
     "max-read-lines": { type: "string" },
     "max-read-bytes": { type: "string" },
+    "delegate-reads": { type: "boolean", default: false },
   } });
   const raw = Number(flags.values["max-tool-output-bytes"]);
   const rawMaxReadLines = Number(flags.values["max-read-lines"]);
@@ -79,6 +81,7 @@ function parsePolicy(argv) {
     maxReadBytes: flags.values["max-read-bytes"] === undefined
       ? null
       : (Number.isInteger(rawMaxReadBytes) && rawMaxReadBytes > 0 ? rawMaxReadBytes : null),
+    delegateReads: Boolean(flags.values["delegate-reads"]),
   };
 }
 
@@ -104,6 +107,7 @@ export function hookCommand(policy) {
   if (typeof policy.maxReadBytes === "number" && policy.maxReadBytes > 0) {
     argv.push("--max-read-bytes", String(policy.maxReadBytes));
   }
+  if (policy.delegateReads) argv.push("--delegate-reads");
   return argv.map(shellQuote).join(" ");
 }
 
@@ -244,11 +248,6 @@ function hookDecision(policy, payload) {
  */
 function hookEntry(policy) {
   return { type: "command", command: hookCommand(policy) };
-}
-
-/** @param {string} value @returns {string} */
-function shellQuote(value) {
-  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /** @returns {boolean} */

@@ -95,7 +95,7 @@ function isBaseName(name) {
  * @param {{config?: Record<string, unknown>}|null|undefined} runtime
  * @returns {string[]}
  */
-function envKeyNames(runtime) {
+export function envKeyNames(runtime) {
   /** @type {string[]} */
   const names = [];
   for (const [key, value] of Object.entries(runtime?.config ?? {})) {
