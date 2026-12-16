@@ -108,8 +108,8 @@ function restrictedEnv() {
     // tools: the loader searches for their libraries from the directory of the
     // binary it opened, so on a PATH holding nothing else a copy or a symlink
     // alone exits 0xC0000135, DLL not found. Every MSYS library there comes
-    // along, because which ones a tool loads is Git's to change: a list of
-    // four measured on 2026-09-21 failed on 2026-12-16 under Git 2.56.1.
+    // along, because which ones a tool loads is Git's to change: the four
+    // measured on 2026-09-21 were not enough under Git 2.56.1.
     // Copying rather than widening the PATH is what keeps the fixture a
     // directory holding only what the no-jq path may use.
     copyFileSync(source, join(binDir, basename(source)));
@@ -126,6 +126,28 @@ function restrictedEnv() {
 }
 
 /**
+ * Resolve a command on the PATH the script will run with, so the restricted
+ * fixture also supplies the `sh`. On Windows an `sh` from the Git install and
+ * tools copied elsewhere load two copies of the MSYS runtime, and under Git
+ * 2.56.1 the shell then reads nothing back from them: `$(cat)` is empty and
+ * so is the line. Traced on a Windows runner on 2026-12-16.
+ *
+ * @template T
+ * @param {string|undefined} path
+ * @param {() => T} run
+ * @returns {T}
+ */
+function withPath(path, run) {
+  const previous = process.env.PATH;
+  if (path !== undefined) process.env.PATH = path;
+  try {
+    return run();
+  } finally {
+    process.env.PATH = previous;
+  }
+}
+
+/**
  * Run the status-line script with a fixture session JSON for `directory`.
  *
  * @param {string} directory
@@ -137,7 +159,7 @@ function render(directory, env, session = {}) {
   // Through the product's own resolution: the script is POSIX `sh` by
   // design, and Windows runs it the way spawnInvocation says to — by the
   // interpreter its shebang names — rather than not at all.
-  const invocation = spawnInvocation(scriptPath, []);
+  const invocation = withPath(env?.PATH, () => spawnInvocation(scriptPath, []));
   const result = spawnSync(invocation.command, invocation.args, {
     input: JSON.stringify({ cwd: directory, workspace: { current_dir: directory }, ...session }),
     encoding: "utf8",
