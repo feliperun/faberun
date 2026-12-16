@@ -1,7 +1,7 @@
 import "../scoped-home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,9 +11,6 @@ import { knownInstallSites } from "../../src/host/install-registry.mjs";
 import { findExecutable, spawnInvocation } from "../../src/host/platform.mjs";
 
 const scriptPath = fileURLToPath(new URL("../../integrations/claude-code/statusline.sh", import.meta.url));
-
-/** The MSYS libraries Git for Windows' sh, sed, grep, wc, head, tr and cat load. */
-const MSYS_RUNTIME = ["msys-2.0.dll", "msys-iconv-2.dll", "msys-intl-8.dll", "msys-pcre-1.dll"];
 
 /**
  * A fresh, empty directory standing in for a repository, realpath-resolved:
@@ -110,18 +107,44 @@ function restrictedEnv() {
     // A copy, and the runtime beside it. These are Git for Windows' MSYS
     // tools: the loader searches for their libraries from the directory of the
     // binary it opened, so on a PATH holding nothing else a copy or a symlink
-    // alone exits 0xC0000135, DLL not found. Measured with `ldd` on 2026-09-21:
-    // the seven tools need exactly these four between them. Copying rather
-    // than widening the PATH is what keeps the fixture a directory holding
-    // only what the no-jq path may use — which is the whole point of it.
+    // alone exits 0xC0000135, DLL not found. Every MSYS library there comes
+    // along, because which ones a tool loads is Git's to change: the four
+    // measured on 2026-09-21 were not enough under Git 2.56.1.
+    // Copying rather than widening the PATH is what keeps the fixture a
+    // directory holding only what the no-jq path may use.
     copyFileSync(source, join(binDir, basename(source)));
-    for (const library of MSYS_RUNTIME) {
-      const from = join(dirname(source), library);
+    for (const library of readdirSync(dirname(source)).filter((file) => /^msys-.*\.dll$/iu.test(file))) {
       const to = join(binDir, library);
-      if (existsSync(from) && !existsSync(to)) copyFileSync(from, to);
+      if (!existsSync(to)) copyFileSync(join(dirname(source), library), to);
     }
+    // The script swallows a tool that never starts and prints an empty line,
+    // so the fixture names the tool here instead.
+    const probe = spawnSync(join(binDir, basename(source)), ["--version"], { encoding: "utf8", env: { ...process.env, PATH: binDir } });
+    assert.equal(probe.status, 0, `${name} does not run from the restricted PATH: exit ${probe.status} ${probe.stderr}`);
   }
   return { binDir, env: { ...process.env, PATH: binDir } };
+}
+
+/**
+ * Resolve a command on the PATH the script will run with, so the restricted
+ * fixture also supplies the `sh`. On Windows an `sh` from the Git install and
+ * tools copied elsewhere load two copies of the MSYS runtime, and under Git
+ * 2.56.1 the shell then reads nothing back from them: `$(cat)` is empty and
+ * so is the line. Traced on a Windows runner on 2026-12-16.
+ *
+ * @template T
+ * @param {string|undefined} path
+ * @param {() => T} run
+ * @returns {T}
+ */
+function withPath(path, run) {
+  const previous = process.env.PATH;
+  if (path !== undefined) process.env.PATH = path;
+  try {
+    return run();
+  } finally {
+    process.env.PATH = previous;
+  }
 }
 
 /**
@@ -136,7 +159,7 @@ function render(directory, env, session = {}) {
   // Through the product's own resolution: the script is POSIX `sh` by
   // design, and Windows runs it the way spawnInvocation says to — by the
   // interpreter its shebang names — rather than not at all.
-  const invocation = spawnInvocation(scriptPath, []);
+  const invocation = withPath(env?.PATH, () => spawnInvocation(scriptPath, []));
   const result = spawnSync(invocation.command, invocation.args, {
     input: JSON.stringify({ cwd: directory, workspace: { current_dir: directory }, ...session }),
     encoding: "utf8",
