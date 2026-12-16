@@ -278,7 +278,7 @@ function validateInvocations(value, label) {
     const allowed = new Set([
       "id", "pid", "processGroupId", "processStartToken", "harness", "runtimeId", "phase",
       "promptPath", "stdoutPath", "stderrPath", "startedAt", "updatedAt", "closedAt", "deadlineAt",
-      "exitCode", "signal", "status", "executable", "usage", "usageEstimated", "costUsd", "costProvenance", "snapshotPath", "revision", "cycle",
+      "exitCode", "signal", "status", "executable", "usage", "usageEstimated", "costUsd", "costProvenance", "priorSessionCostUsd", "snapshotPath", "revision", "cycle",
       "runId", "campaignId", "planPhase", "role", "runtimeFingerprint", "model", "reasoning", "sandbox", "continuationId", "continuationMode",
       "nodeId", "attempt", "workspace", "worktreeBranch", "worktreeBaseSha", "session",
     ]);
@@ -323,6 +323,7 @@ function validateInvocations(value, label) {
       throw new TypeError(`${label}[${index}].usageEstimated must be a boolean`);
     }
     if (invocation.costUsd !== undefined && invocation.costUsd !== null) nonNegativeNumber(invocation.costUsd, `${label}[${index}].costUsd`);
+    if (invocation.priorSessionCostUsd !== undefined) nonNegativeNumber(invocation.priorSessionCostUsd, `${label}[${index}].priorSessionCostUsd`);
     // Provenance is only ever explicit when it is `priced`; a number costUsd
     // with no field is a harness-reported `provider`, and no costUsd is
     // `unknown`. Encoding either of those in the field would let a persisted

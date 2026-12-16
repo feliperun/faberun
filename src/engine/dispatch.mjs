@@ -48,7 +48,7 @@ import { writeJsonAtomic } from "../run/store.mjs";
 import { judgeReaskInstruction, reviewMode } from "../contract/review-modes.mjs";
 import { isSameProviderReviewPair } from "../contract/judge-independence.mjs";
 import { previousAttemptRuntimeId, routeRuntimeForState, runtimeSnapshot } from "./failover.mjs";
-import { fingerprintRuntime, forceFreshSession, phaseInvocationPlan } from "./phase-session.mjs";
+import { fingerprintRuntime, forceFreshSession, phaseInvocationPlan, sessionCostUsd } from "./phase-session.mjs";
 import { releaseReservation, reserveAdmission } from "./reserve-admission.mjs";
 
 /** @typedef {import("./phase-session.mjs").SessionPolicy} SessionPolicy */
@@ -100,6 +100,8 @@ function stampInvocation(invocation, contract, node, runtime, state, runDir, rol
   invocation.sandbox = runtime.sandbox ?? null;
   invocation.continuationId = continuationId;
   invocation.continuationMode = mode;
+  const priorSessionCostUsd = sessionCostUsd(contract, state, runDir, continuationId);
+  if (priorSessionCostUsd > 0) invocation.priorSessionCostUsd = priorSessionCostUsd;
   // The tier-exhaustion generation this invocation belongs to, stamped exactly
   // like `revision` so `planRoute` can scope its attempted set to the current
   // generation across a controller crash.
@@ -700,7 +702,10 @@ function persistInvocation(runDir, state, invocation, job, lock, campaignPath, r
       let envelopeResult = null;
       let envelopeError = null;
       try {
-        const envelope = normalizeProviderResult(job.runtime, readBoundedTail(job.paths.stdout), job.exitCode, null, { preferStructured: job.phase === "judge" });
+        const envelope = normalizeProviderResult(job.runtime, readBoundedTail(job.paths.stdout), job.exitCode, null, {
+          preferStructured: job.phase === "judge",
+          priorSessionCostUsd: closed.priorSessionCostUsd,
+        });
         continuationId = envelope.continuationId ?? continuationId;
         usage = envelope.usage;
         costUsd = envelope.costUsd;

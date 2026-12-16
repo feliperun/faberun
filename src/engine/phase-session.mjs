@@ -136,16 +136,55 @@ export function phaseInvocationPlan(contract, node, state, runDir, role, prompt,
 function claimedContinuations(contract, currentState, runDir) {
   /** @type {Set<string>} */
   const claimed = new Set();
-  for (const candidate of contract.nodes) {
-    let state = candidate.id === currentState.id ? currentState : null;
-    if (!state) {
-      try { state = validateNodeSnapshot(readJson(join(runDir, "nodes", `${candidate.id}.json`)), candidate); } catch { continue; }
-    }
+  for (const { state } of runStates(contract, currentState, runDir)) {
     for (const invocation of state.invocations ?? []) {
       if (invocation.status === "active" && invocation.continuationId) claimed.add(invocation.continuationId);
     }
   }
   return claimed;
+}
+
+/**
+ * Every node snapshot this run holds, the caller's live state in place of its
+ * persisted copy. A node with no readable snapshot has nothing to contribute.
+ *
+ * @param {ValidatedContract} contract
+ * @param {NodeSnapshot} currentState
+ * @param {string} runDir
+ * @returns {{candidate: ValidatedNode, state: NodeSnapshot}[]}
+ */
+function runStates(contract, currentState, runDir) {
+  return contract.nodes.flatMap((candidate) => {
+    if (candidate.id === currentState.id) return [{ candidate, state: currentState }];
+    try {
+      return [{ candidate, state: validateNodeSnapshot(readJson(join(runDir, "nodes", `${candidate.id}.json`)), candidate) }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * What a provider session has already been charged for in this run, whichever
+ * node or role drove it. A harness that reports a session's running total
+ * (`costSpansSession`) needs it to tell one invocation's cost from the rest:
+ * measured 2026-12-15, all 59 resumed Claude judges counted their first call
+ * twice, and three campaigns recorded USD 118.54 of judge where 72.32 was spent.
+ * The running total is each invocation's own opening balance plus its cost, so
+ * the answer survives a resume that hands back a new session id.
+ *
+ * @param {ValidatedContract} contract
+ * @param {NodeSnapshot} currentState
+ * @param {string} runDir
+ * @param {string|null} continuationId
+ * @returns {number}
+ */
+export function sessionCostUsd(contract, currentState, runDir, continuationId) {
+  if (!continuationId) return 0;
+  return runStates(contract, currentState, runDir)
+    .flatMap(({ state }) => state.invocations ?? [])
+    .filter((invocation) => invocation.continuationId === continuationId)
+    .reduce((highest, invocation) => Math.max(highest, (invocation.priorSessionCostUsd ?? 0) + (invocation.costUsd ?? 0)), 0);
 }
 
 /**
@@ -160,12 +199,8 @@ function phaseSessionCandidates(contract, node, currentState, runDir, role) {
   /** @type {{nodeId: string, invocation: Invocation}[]} */
   const candidates = [];
   const claimed = claimedContinuations(contract, currentState, runDir);
-  for (const candidate of contract.nodes) {
+  for (const { candidate, state } of runStates(contract, currentState, runDir)) {
     if (candidate.phase !== node.phase) continue;
-    let state = candidate.id === currentState.id ? currentState : null;
-    if (!state) {
-      try { state = validateNodeSnapshot(readJson(join(runDir, "nodes", `${candidate.id}.json`)), candidate); } catch { continue; }
-    }
     for (const invocation of state.invocations ?? []) {
       if (invocation.role !== role || invocation.planPhase !== node.phase || !invocation.continuationId) continue;
       if (invocation.nodeId !== candidate.id || invocation.attempt !== state.attempt || invocation.workspace !== state.worktree?.path) continue;

@@ -66,6 +66,7 @@ export function recordInvocationUsage(job, options = {}) {
     envelope = normalizeProviderResult(job.runtime, boundedStdout, job.exitCode, job.signal, {
       preferStructured: job.phase === "judge",
       stderr: boundedStderr,
+      priorSessionCostUsd: job.invocation.priorSessionCostUsd,
     });
   } catch (error) {
     envelope = {

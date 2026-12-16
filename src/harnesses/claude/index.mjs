@@ -268,6 +268,9 @@ export const claudeHarness = {
     return declaredBaseUrl(runtime) === null;
   },
 
+  /** On `--resume`, `total_cost_usd` opens at what the session had already spent. */
+  costSpansSession: true,
+
   /** @param {string} stdout @param {number|null} exitCode @param {string|null} signal @param {import("../index.mjs").NormalizeOptions} [options] @returns {import("../index.mjs").ProviderEnvelope} */
   normalize(stdout, exitCode, signal, options = {}) {
     return withSessionReset(normalizeClaudeResult(stdout, exitCode, signal, options));
