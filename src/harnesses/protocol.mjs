@@ -310,8 +310,15 @@ export function eventItem(event) {
  * "spend limit" is the account's monthly credit ceiling: measured 2026-09-25,
  * "You've hit your monthly spend limit" on claude-fable-5-1 settled as
  * provider_error, so the planner's reviewer list never moved to its next entry.
+ * "hour limit" is the same five-hour window under its newer wording: measured
+ * 2026-12-08, "You've hit your 5-hour limit · resets 1:30pm
+ * (America/Sao_Paulo)" settled as provider_error and the judge spent all three
+ * invocations in seven seconds.
  */
-const QUOTA_TEXT_PATTERN = /429|1310|rate.?limit|usage limit|session limit|spend limit|limit exhausted|quota|too many requests/iu;
+const QUOTA_TEXT_PATTERN = /429|1310|rate.?limit|usage limit|session limit|hour limit|spend limit|limit exhausted|quota|too many requests/iu;
+
+/** The `api_error` value Claude Code writes on a subscription window that ran out. */
+const CLAUDE_USAGE_LIMIT = "usage_limit_reached";
 
 /**
  * @param {string|null|undefined} text
@@ -347,7 +354,9 @@ function assistantQuotaText(record) {
 /**
  * Provider-reported quota text in a claude-family stream: an assistant error
  * record (`rate_limit` or an API error message) or a terminal `api_error`
- * result whose text carries quota evidence.
+ * result whose text carries quota evidence. Claude Code also names the stop in
+ * `api_error`, and that field is enough whatever the sentence beside it says:
+ * the sentence is what changed under this classifier twice.
  *
  * @param {Record<string, unknown>|undefined} resultEvent
  * @param {Record<string, unknown>[]} events
@@ -359,7 +368,7 @@ function claudeQuotaText(resultEvent, events) {
     const record = /** @type {Record<string, unknown>} */ (event);
     if (record.error !== "rate_limit" && record.is_api_error_message !== true) continue;
     const text = assistantQuotaText(record);
-    if (text !== null && isQuotaText(text)) return text;
+    if (text !== null && (record.api_error === CLAUDE_USAGE_LIMIT || isQuotaText(text))) return text;
   }
   if (resultEvent?.terminal_reason === "api_error" || resultEvent?.is_error === true) {
     const terminal = typeof resultEvent.result === "string"
@@ -367,7 +376,7 @@ function claudeQuotaText(resultEvent, events) {
       : resultEvent.error && typeof resultEvent.error === "object"
         ? /** @type {Record<string, unknown>} */ (resultEvent.error).message
         : null;
-    if (typeof terminal === "string" && isQuotaText(terminal)) return terminal;
+    if (typeof terminal === "string" && (resultEvent.api_error === CLAUDE_USAGE_LIMIT || isQuotaText(terminal))) return terminal;
   }
   return null;
 }

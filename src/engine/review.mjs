@@ -17,6 +17,7 @@ import {
   JUDGE_UNAVAILABLE_CODE,
   UNCITED_REJECTION_REASON,
   invalidJudgeVerdict,
+  blockingSeverities,
   reviewMode,
 } from "../contract/review-modes.mjs";
 
@@ -119,7 +120,7 @@ export async function applyJudgeProtocolFailure(contract, node, state, runDir, r
 async function settleAdvisoryReview(contract, node, state, runDir, lock, states, campaignPath, verdict) {
   clearJudgeReask(state);
   state.gate = verdict;
-  if (verdict.verdict !== "pass") {
+  if (verdict.verdict !== "pass" || verdict.findings.length > 0) {
     appendTransitionEvent(runDir, state, state.status, state.status, {
       type: "gate.advisory",
       verdict: verdict.verdict,
@@ -150,7 +151,7 @@ export async function applyJudgeResult(contract, node, state, result, runDir, lo
   /** @type {JudgeVerdict} */
   let verdict;
   try {
-    verdict = parseJudge(String(result ?? ""));
+    verdict = parseJudge(String(result ?? ""), node.gate);
   } catch (error) {
     await applyJudgeProtocolFailure(contract, node, state, runDir, running, lock, states, campaignPath, errorMessage(error));
     return;
@@ -209,8 +210,7 @@ export async function applyJudgeResult(contract, node, state, result, runDir, lo
     await settleAdvisoryReview(contract, node, state, runDir, lock, states, campaignPath, verdict);
     return;
   }
-  const shouldFail = verdict.verdict === "fail" && verdict.maxSeverity !== "none"
-    && (node.gate.failOn ?? ["critical"]).includes(verdict.maxSeverity);
+  const shouldFail = verdict.verdict === "fail" && blockingSeverities(node.gate).includes(verdict.maxSeverity);
   if (!shouldFail) {
     await settleDone(contract, node, state, runDir, lock, states, campaignPath, { phase: "complete", gate: verdict });
     return;

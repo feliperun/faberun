@@ -17,7 +17,7 @@
  * materialization continues an already-running session and stays on its
  * existing path.
  */
-import { JUDGE_SCHEMA, appendSandboxNotice, judgePrompt, splitPreviousAttemptSection } from "./prompts.mjs";
+import { appendSandboxNotice, judgePrompt, judgeSchema, splitPreviousAttemptSection } from "./prompts.mjs";
 import { LockLostError } from "../run/lock.mjs";
 import { TOOL_OUTPUT_LIMIT_BYTES } from "../harnesses/exec-jsonl/index.mjs";
 import {
@@ -48,7 +48,7 @@ import { writeJsonAtomic } from "../run/store.mjs";
 import { judgeReaskInstruction, reviewMode } from "../contract/review-modes.mjs";
 import { isSameProviderReviewPair } from "../contract/judge-independence.mjs";
 import { previousAttemptRuntimeId, routeRuntimeForState, runtimeSnapshot } from "./failover.mjs";
-import { fingerprintRuntime, forceFreshSession, phaseInvocationPlan } from "./phase-session.mjs";
+import { fingerprintRuntime, forceFreshSession, phaseInvocationPlan, sessionCostUsd } from "./phase-session.mjs";
 import { releaseReservation, reserveAdmission } from "./reserve-admission.mjs";
 
 /** @typedef {import("./phase-session.mjs").SessionPolicy} SessionPolicy */
@@ -100,6 +100,8 @@ function stampInvocation(invocation, contract, node, runtime, state, runDir, rol
   invocation.sandbox = runtime.sandbox ?? null;
   invocation.continuationId = continuationId;
   invocation.continuationMode = mode;
+  const priorSessionCostUsd = sessionCostUsd(contract, state, runDir, continuationId);
+  if (priorSessionCostUsd > 0) invocation.priorSessionCostUsd = priorSessionCostUsd;
   // The tier-exhaustion generation this invocation belongs to, stamped exactly
   // like `revision` so `planRoute` can scope its attempted set to the current
   // generation across a controller crash.
@@ -629,13 +631,17 @@ export async function startJudge(contract, node, state, runDir, running, workerR
     } catch {
       judgeBaseline = null;
     }
+    // Written at every dispatch: the schema is controller code, not run
+    // evidence, so a run resumed after a schema fix must be judged under it.
+    const schema = judgeSchema(node);
+    const schemaPath = join(runDir, `judge.${node.id}.schema.json`);
+    writeJsonAtomic(schemaPath, schema);
     const job = startProcess({
       contract, node, state, runtime, workspace,
       prompt: phasePlan.prompt,
       paths, phase: "judge",
       commandOptions: invocationCommandOptions(contract, node, state, runtime, phasePlan, runDir, lock, {
-        schema: JUDGE_SCHEMA,
-        schemaPath: join(runDir, "judge.schema.json"),
+        schema, schemaPath,
       }),
       onInvocation: (invocation, currentJob) => {
         stampInvocation(invocation, contract, node, runtime, state, runDir, "judge", phasePlan.mode, phasePlan.continuationId);
@@ -696,7 +702,10 @@ function persistInvocation(runDir, state, invocation, job, lock, campaignPath, r
       let envelopeResult = null;
       let envelopeError = null;
       try {
-        const envelope = normalizeProviderResult(job.runtime, readBoundedTail(job.paths.stdout), job.exitCode, null, { preferStructured: job.phase === "judge" });
+        const envelope = normalizeProviderResult(job.runtime, readBoundedTail(job.paths.stdout), job.exitCode, null, {
+          preferStructured: job.phase === "judge",
+          priorSessionCostUsd: closed.priorSessionCostUsd,
+        });
         continuationId = envelope.continuationId ?? continuationId;
         usage = envelope.usage;
         costUsd = envelope.costUsd;

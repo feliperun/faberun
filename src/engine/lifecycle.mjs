@@ -703,7 +703,7 @@ export function handleProviderExhaustion(contract, runDir, node, state, role, en
       return true;
     }
   }
-  applyRoute(contract, runDir, state, lock, { role, error, current, plan, schedule, envelope, status, now });
+  applyRoute(contract, runDir, state, lock, { role, error, current, plan, schedule: plan.schedule, envelope, status, now });
   return true;
 }
 

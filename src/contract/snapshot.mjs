@@ -10,6 +10,7 @@
  */
 import { Buffer } from "node:buffer";
 import { MAX_SCOPE_FINDING_PATHS } from "./scope-findings.mjs";
+import { JUDGE_LIMITS } from "./judge-envelope.mjs";
 import { REVIEW_MODES } from "./review-modes.mjs";
 import { SAME_VENDOR_REVIEW_MODE } from "./judge-independence.mjs";
 import { assertObject, boundedString, nonNegativeInteger, nonNegativeNumber, positiveInteger, positiveNumber, rejectUnknown, requireId, requireInteger, requirePacketHash, requireString, requireTimestamp } from "./assert.mjs";
@@ -43,7 +44,7 @@ const GATE_VERDICTS = new Set(["pass", "fail", "invalid_judge_output"]);
 const NODE_STATUSES = new Set(["pending", "running", "done", "no-op", "blocked", "failed", "exhausted", "stalled", "canceled"]);
 const NODE_PHASES = new Set(["waiting", "worker", "judge", "complete", "dependency", "canceled"]);
 const GATE_RESULT_FIELDS = new Set(["verdict", "maxSeverity", "summary", "findings"]);
-const FINDING_FIELDS = new Set(["severity", "description", "evidence"]);
+const FINDING_FIELDS = new Set(["severity", "item", "description", "evidence"]);
 const ERROR_FIELDS = new Set(["code", "message", "exhaustedUntil"]);
 const USAGE_FIELDS = new Set(["inputTokens", "outputTokens", "cacheReadInputTokens"]);
 const MAX_ROUTING_HISTORY = 64;
@@ -277,7 +278,7 @@ function validateInvocations(value, label) {
     const allowed = new Set([
       "id", "pid", "processGroupId", "processStartToken", "harness", "runtimeId", "phase",
       "promptPath", "stdoutPath", "stderrPath", "startedAt", "updatedAt", "closedAt", "deadlineAt",
-      "exitCode", "signal", "status", "executable", "usage", "usageEstimated", "costUsd", "costProvenance", "snapshotPath", "revision", "cycle",
+      "exitCode", "signal", "status", "executable", "usage", "usageEstimated", "costUsd", "costProvenance", "priorSessionCostUsd", "snapshotPath", "revision", "cycle",
       "runId", "campaignId", "planPhase", "role", "runtimeFingerprint", "model", "reasoning", "sandbox", "continuationId", "continuationMode",
       "nodeId", "attempt", "workspace", "worktreeBranch", "worktreeBaseSha", "session",
     ]);
@@ -322,6 +323,7 @@ function validateInvocations(value, label) {
       throw new TypeError(`${label}[${index}].usageEstimated must be a boolean`);
     }
     if (invocation.costUsd !== undefined && invocation.costUsd !== null) nonNegativeNumber(invocation.costUsd, `${label}[${index}].costUsd`);
+    if (invocation.priorSessionCostUsd !== undefined) nonNegativeNumber(invocation.priorSessionCostUsd, `${label}[${index}].priorSessionCostUsd`);
     // Provenance is only ever explicit when it is `priced`; a number costUsd
     // with no field is a harness-reported `provider`, and no costUsd is
     // `unknown`. Encoding either of those in the field would let a persisted
@@ -398,6 +400,7 @@ function validateGateResult(value, label) {
     if (typeof severity !== "string" || !["minor", "major", "critical"].includes(severity)) {
       throw new TypeError(`${label}.findings[${index}].severity is invalid`);
     }
+    if (finding.item !== undefined) boundedString(finding.item, `${label}.findings[${index}].item`, JUDGE_LIMITS.itemBytes);
     if (typeof finding.description !== "string") {
       throw new TypeError(`${label}.findings[${index}].description must be a string`);
     }
@@ -412,8 +415,9 @@ function validateGateResult(value, label) {
   }
   if (actualMax !== maxSeverity) throw new TypeError(`${label}.maxSeverity does not match findings`);
   // An invalid verdict is not a pass, yet it records no severity either: only a
-  // real arbitrated verdict is held to the pass/none pairing.
-  if (verdict !== "invalid_judge_output" && (verdict === "pass") !== (maxSeverity === "none")) {
+  // real fail is held to naming what it failed on. A pass may carry findings
+  // below its gate's threshold; `parseJudge` holds that line at the boundary.
+  if (verdict === "fail" && maxSeverity === "none") {
     throw new TypeError(`${label}.verdict and maxSeverity are inconsistent`);
   }
 }

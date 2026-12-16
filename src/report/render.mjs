@@ -4,6 +4,7 @@ import { validateContract } from "../contract/index.mjs";
 import { readJson, writeJsonAtomic } from "../run/store.mjs";
 import { lockStale, pidAlive, readLock } from "../run/lock.mjs";
 import { scopeFindingsNote, verificationArtifactsNote } from "../contract/scope-findings.mjs";
+import { findingText } from "../contract/judge-envelope.mjs";
 import { reviewNote } from "../contract/review-modes.mjs";
 import { SAME_PROVIDER_REVIEW_LABEL } from "../contract/judge-independence.mjs";
 import { validateNodeSnapshot, validateRunMetadata } from "../contract/snapshot.mjs";
@@ -552,7 +553,7 @@ export function renderFindings(runDir) {
   for (const node of nodes) {
     const gate = node.gate;
     if (gate?.findings?.length) {
-      const listed = gate.findings.map((finding) => `- [${finding.severity}] ${finding.description}\n  Evidence: ${finding.evidence}`).join("\n");
+      const listed = gate.findings.map((finding) => `- [${finding.severity}] ${findingText(finding)}\n  Evidence: ${finding.evidence}`).join("\n");
       const advisory = node.status !== "exhausted";
       const heading = advisory ? `## ${node.id} (advisory · the node ${node.status})` : `## ${node.id}`;
       sections.push(`${heading}\n\nGate verdict: ${gate.verdict} (${gate.maxSeverity}). ${gate.summary}\n\n${listed}`);
@@ -747,10 +748,24 @@ export function statusNote(node) {
   const scope = boundedNote([scopeFindingsNote(node.scopeFindings), verificationArtifactsNote(node.verificationArtifacts)]);
   const sameProviderReview = node.sameProviderReview === true ? SAME_PROVIDER_REVIEW_LABEL : null;
   const review = reviewNote(node);
-  const detail = node.gate?.summary ?? node.error?.message ?? node.blockedBy?.join(", ") ?? (candidateVerificationActive(node) ? "candidate" : node.phase);
+  const detail = quotaWaitNote(node) ?? node.gate?.summary ?? node.error?.message ?? node.blockedBy?.join(", ") ?? (candidateVerificationActive(node) ? "candidate" : node.phase);
   const note = boundedNote([sameProviderReview, review, detail]);
   if (!scope) return note;
   return boundedNote([scope, note]);
+}
+
+/**
+ * A node sitting out a quota window reads as idle for hours, so its note says
+ * what it waits for and until when.
+ *
+ * @param {NodeSnapshot} node
+ * @returns {string|null}
+ */
+function quotaWaitNote(node) {
+  const until = node.routing?.currentOverride?.backoffUntil;
+  const last = node.routing?.history?.at(-1);
+  if (node.status !== "pending" || !until || Date.parse(until) <= Date.now() || last?.errorCode !== "quota_exhausted") return null;
+  return `waiting for ${last.runtime} quota until ${until}`;
 }
 
 /**

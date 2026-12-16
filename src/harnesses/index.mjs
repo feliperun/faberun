@@ -103,13 +103,13 @@ export const READ_BYTE_LIMIT = 32 * 1024;
 
 /** @typedef {{schema?: object, schemaPath?: string, continuationId?: string|null, toolPolicy?: ToolPolicy, env?: Record<string, string>, maxTurns?: number, logDir?: string|null}} CommandOptions */
 
-/** @typedef {{preferStructured?: boolean, exitCode?: number|null, signal?: string|null, stderr?: string}} NormalizeOptions */
+/** @typedef {{preferStructured?: boolean, exitCode?: number|null, signal?: string|null, stderr?: string, priorSessionCostUsd?: number}} NormalizeOptions */
 
 /**
  * One provider adapter: capabilities plus executable, version, command, and
  * result-normalization behavior.
  *
- * @typedef {{capabilities: HarnessCapabilities, permissionExecution: PermissionExecutionPolicy, executable: (runtime: HarnessRuntime) => string, versionArgs: (runtime: HarnessRuntime) => string[], parseVersion: (stdout: string, stderr?: string) => string|null, command: (runtime: HarnessRuntime, prompt: string, options: CommandOptions) => HarnessCommand, normalize: (stdout: string, exitCode: number|null, signal: string|null, options?: NormalizeOptions) => ProviderEnvelope, reportsCost?: (runtime: {harness: string, config?: Record<string, unknown>}) => boolean}} HarnessAdapter
+ * @typedef {{capabilities: HarnessCapabilities, permissionExecution: PermissionExecutionPolicy, executable: (runtime: HarnessRuntime) => string, versionArgs: (runtime: HarnessRuntime) => string[], parseVersion: (stdout: string, stderr?: string) => string|null, command: (runtime: HarnessRuntime, prompt: string, options: CommandOptions) => HarnessCommand, normalize: (stdout: string, exitCode: number|null, signal: string|null, options?: NormalizeOptions) => ProviderEnvelope, reportsCost?: (runtime: {harness: string, config?: Record<string, unknown>}) => boolean, costSpansSession?: boolean}} HarnessAdapter
  */
 
 /**
@@ -270,7 +270,12 @@ export function normalizeProviderResult(runtimeOrHarness, stdout, exitCode, sign
   const harness = getHarness(runtime.harness);
   const envelope = harness.normalize(stdout, exitCode, signal, options);
   // A cost the harness reports in another vendor's rates is not a bill.
-  return harness.reportsCost?.(runtime) === false ? { ...envelope, costUsd: null } : envelope;
+  if (harness.reportsCost?.(runtime) === false) return { ...envelope, costUsd: null };
+  // A resumed session reports everything it ever spent; this invocation owes the rest.
+  if (harness.costSpansSession && typeof envelope.costUsd === "number") {
+    return { ...envelope, costUsd: Math.max(0, envelope.costUsd - (options.priorSessionCostUsd ?? 0)) };
+  }
+  return envelope;
 }
 
 /**

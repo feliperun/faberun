@@ -280,8 +280,8 @@ Budget, scope, permission, and authority failures never trigger failover.
 When an exhaustion envelope announces `resetAt` strictly after now and
 strictly before the node's own deadline, the controller waits for it on the
 same runtime instead of taking an edge; a reset outside that window, or none
-announced, takes the declared/synthesized edge. A wait is not a hop and does
-not consume the failover budget.
+announced, takes the edge. With no edge left it waits up to 6 hours for a
+quota reset. A wait costs neither a hop nor deadline.
 
 `doctor --discover [--json]` normalizes each harness's exhaustion signal into
 `{available, exhaustedUntil, reason}` (missing CLI → `not_found`; auth

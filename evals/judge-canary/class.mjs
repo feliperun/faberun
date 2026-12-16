@@ -198,14 +198,14 @@ export async function runJudgeCanaryClass(options = {}) {
         const raw = await judge({ runtime, artifact, prompt: canaryJudgePrompt(artifact), workspace });
         const normalized = normalizeJudgeResult(raw);
         const settled = budget.completeInvocation(reservation, { usage: normalized.usage, costUsd: normalized.costUsd ?? null });
+        const node = canaryJudgeNode(artifact);
         let verdict;
         try {
-          verdict = parseJudge(normalized.result);
+          verdict = parseJudge(normalized.result, node.gate);
         } catch (error) {
           tagged.push(order, outcomeOf(artifact, repetition, { error: `unparseable verdict: ${messageOf(error)}`, costUsd: settled.costUsd, costProvenance: settled.costProvenance }));
           return;
         }
-        const node = canaryJudgeNode(artifact);
         tagged.push(order, outcomeOf(artifact, repetition, {
           verdict: verdict.verdict,
           maxSeverity: verdict.maxSeverity,

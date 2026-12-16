@@ -49,6 +49,16 @@ const NETWORK_BACKOFF_BASE_MS = 1_000;
 export const NETWORK_BACKOFF_CAP_MS = 120_000;
 
 /**
+ * The longest quota window a node sits out once no other runtime is left for
+ * it: Claude's five hours, plus slack for a clock that disagrees. A weekly or
+ * monthly reset is further away than this and stays the operator's to see.
+ */
+export const QUOTA_WAIT_CAP_MS = 6 * 60 * 60 * 1_000;
+
+/** Quota waits one role takes in one revision; a node that drains three windows is not going to fit in a fourth. */
+export const QUOTA_WAIT_MAX = 3;
+
+/**
  * Error codes a node owns rather than the network: its own wall-clock budget,
  * its own progress rule, its own operator. Their messages routinely contain
  * "timeout" or "reset", so they are excluded by code before any message is
@@ -250,7 +260,8 @@ export function latestTimeoutSec(state, fallback) {
  * on it. It must also land strictly before the node's own deadline; a reset at
  * or after it would have the node sit out its whole budget and die waiting.
  * Outside that window — and for an envelope with no announced reset, or an
- * unparseable one — the caller takes its declared or synthesized failover edge.
+ * unparseable one — the caller takes its declared or synthesized failover edge,
+ * and `quotaWait` decides what a node with no edge left does.
  *
  * @param {unknown} envelope provider envelope for the exhausted invocation
  * @param {string|number|Date|null|undefined} deadline node wall-clock deadline
@@ -276,11 +287,54 @@ function epochMs(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** The node's wall-clock deadline: when its own timeout budget runs out. @param {ValidatedContract} contract @param {ValidatedNode} node @param {NodeSnapshot} state @returns {string|null} */
+/** @param {NodeSnapshot} state @returns {import("../contract/index.mjs").RoutingHistoryEntry[]} the waits this node took for a quota to come back, whichever role took them */
+function quotaWaits(state) {
+  return (state.routing?.history ?? []).filter((entry) =>
+    entry.errorCode === "quota_exhausted" && entry.nextRuntime === entry.runtime && (entry.backoffSec ?? 0) > 0);
+}
+
+/**
+ * The wait a node takes when its provider ran out of quota and no runtime is
+ * left to hop to, or null when waiting is not the answer.
+ *
+ * Measured 2026-12-15 over three runs: a 40-minute node met a five-hour window
+ * 158 minutes from its reset, had no fallback, and blocked; it stayed blocked
+ * 83 minutes after the quota was back, until an operator resumed it. The
+ * provider had already said when to come back, and waiting costs nothing.
+ *
+ * @param {NodeSnapshot} state
+ * @param {"worker"|"judge"} role
+ * @param {RouteError} error
+ * @param {string|null} exhaustedUntil the reset instant the provider announced
+ * @param {number} now
+ * @returns {Transition|null}
+ */
+function quotaWait(state, role, error, exhaustedUntil, now) {
+  if (error.code !== "quota_exhausted") return null;
+  const at = epochMs(exhaustedUntil);
+  if (at === null || at <= now || at - now > QUOTA_WAIT_CAP_MS) return null;
+  const revision = state.revisions ?? 0;
+  if (quotaWaits(state).filter((entry) => entry.role === role && (entry.revision ?? 0) === revision).length >= QUOTA_WAIT_MAX) return null;
+  return { kind: "reset", at: new Date(at).toISOString(), reason: "quota_reset" };
+}
+
+/**
+ * The node's wall-clock deadline: when its own timeout budget runs out. Time
+ * spent waiting for a quota is not the node working, so it extends the budget;
+ * each invocation is still held to its own timeout. Only the first
+ * `QUOTA_WAIT_MAX` waits count, so a provider that keeps announcing a reset it
+ * does not honour still runs the node out.
+ *
+ * @param {ValidatedContract} contract
+ * @param {ValidatedNode} node
+ * @param {NodeSnapshot} state
+ * @returns {string|null}
+ */
 export function nodeDeadlineAt(contract, node, state) {
   const startedAt = state.startedAt ? Date.parse(state.startedAt) : Number.NaN;
   if (!Number.isFinite(startedAt)) return null;
-  return new Date(startedAt + latestTimeoutSec(state, node.timeoutSec ?? contract.timeoutSec) * 1_000).toISOString();
+  const waitedSec = quotaWaits(state).slice(0, QUOTA_WAIT_MAX).reduce((total, entry) => total + (entry.backoffSec ?? 0), 0);
+  return new Date(startedAt + (latestTimeoutSec(state, node.timeoutSec ?? contract.timeoutSec) + waitedSec) * 1_000).toISOString();
 }
 
 /**
@@ -351,7 +405,11 @@ export function upsertTierExhaustionCandidate(existing, role, runtimeId, exhaust
  * hop it costs, how long the node waits first, and whether any edge remains.
  *
  * A reset — quota or network — stays on the current runtime and therefore
- * costs no hop; only an actual edge spends from the failover budget.
+ * costs no hop; only an actual edge spends from the failover budget. A failover
+ * that finds no edge becomes a reset when the provider announced when its quota
+ * returns (`quotaWait`), so the plan carries the schedule it settled on and the
+ * caller records that one. A tier-composed node is the exception: its whole
+ * tier is exhausted, and it already parks with every candidate's reset listed.
  *
  * @param {ValidatedContract} contract
  * @param {ValidatedNode} node
@@ -363,7 +421,7 @@ export function upsertTierExhaustionCandidate(existing, role, runtimeId, exhaust
  * @param {number} [now] epoch ms the backoff window is measured from
  * @param {string|null} [exhaustedUntil] the reset instant the exhausted candidate announced, if any
  * @param {{judgeListState?: import("../contract/index.mjs").JudgeListState}} [options] R18: a judge-list hop already resolved by the impure caller (`engine/judge-list.mjs`'s `nextListJudge` reads the durable refusal and usage-window stores, which this decision module never touches); its `chosen` -- possibly null, once the list is exhausted -- replaces both the declared `runtime.fallback` edge and the dynamic-tier candidate a list-driven judge would otherwise get from `nextSynthesizedRuntime`/`nextSameTierRuntime`
- * @returns {{blocked: RouteError|null, nextRuntime: string, ruleIndex: number|undefined, revision: number, hop: number, backoffSec: number, backoffUntil: string, composed: boolean, tierExhaustion: TierExhaustion|null, judgeList?: import("../contract/index.mjs").JudgeListState}}
+ * @returns {{blocked: RouteError|null, nextRuntime: string, ruleIndex: number|undefined, revision: number, hop: number, backoffSec: number, backoffUntil: string, composed: boolean, schedule: Transition, tierExhaustion: TierExhaustion|null, judgeList?: import("../contract/index.mjs").JudgeListState}}
  */
 export function planRoute(contract, node, state, role, error, current, schedule, now = Date.now(), exhaustedUntil = null, options = {}) {
   const revision = state.revisions ?? 0;
@@ -424,6 +482,9 @@ export function planRoute(contract, node, state, role, error, current, schedule,
       : hop > 1 && !noHopCap
         ? { code: "provider_failover_hop_cap", message: "provider failover exceeded the one-hop cap" }
         : null;
+  const wait = blocked && !dynamicComposed ? quotaWait(state, role, error, exhaustedUntil, now) : null;
+  // Planned again as the reset it is, without the list pick: a wait spends no list entry.
+  if (wait) return planRoute(contract, node, state, role, error, current, wait, now, exhaustedUntil);
   const backoffSec = schedule.kind === "reset"
     ? Math.max(0, (Date.parse(schedule.at) - now) / 1_000)
     : 0;
@@ -434,7 +495,7 @@ export function planRoute(contract, node, state, role, error, current, schedule,
   const tierExhaustion = dynamicComposed
     ? upsertTierExhaustionCandidate(state.routing?.tierExhaustion, role, current, exhaustedUntil)
     : null;
-  return { blocked, nextRuntime, ruleIndex: undefined, revision, hop, backoffSec, backoffUntil, composed: composedAssignment, tierExhaustion, judgeList: options.judgeListState };
+  return { blocked, nextRuntime, ruleIndex: undefined, revision, hop, backoffSec, backoffUntil, composed: composedAssignment, schedule, tierExhaustion, judgeList: options.judgeListState };
 }
 
 /**
@@ -445,7 +506,7 @@ export function planRoute(contract, node, state, role, error, current, schedule,
  * attempt count across a controller crash; see NETWORK_BACKOFF_CODE.
  *
  * @param {NodeSnapshot} state
- * @param {{role: "worker"|"judge", error: RouteError, current: string, plan: ReturnType<typeof planRoute>, schedule: Transition, usage?: unknown, costUsd?: number|null, costProvenance?: "priced", status: string, now: number}} options
+ * @param {{role: "worker"|"judge", error: RouteError, current: string, plan: Omit<ReturnType<typeof planRoute>, "schedule">, schedule: Transition, usage?: unknown, costUsd?: number|null, costProvenance?: "priced", status: string, now: number}} options
  * @returns {{routing: Record<string, unknown>, override: unknown, errorCode: string}}
  */
 export function buildRouting(state, { role, error, current, plan, schedule, usage, costUsd, costProvenance, status, now }) {

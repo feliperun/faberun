@@ -24,7 +24,7 @@
  */
 import { renderStatusJson } from "./render.mjs";
 import { buildCampaignProgress, remainingEstimateMs } from "./progress.mjs";
-import { attemptCosts, retriesOutspendFirst } from "../run/usage.mjs";
+import { attemptCosts, retriesOutspendFirst } from "../run/attempt-cost.mjs";
 import { chooseLanguage, labelsFor } from "./locale.mjs";
 import { readNodeSnapshot } from "../run/node-store.mjs";
 import { campaignDir } from "../campaign/layout.mjs";

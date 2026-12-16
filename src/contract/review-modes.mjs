@@ -38,6 +38,9 @@ export const JUDGE_UNAVAILABLE_CODE = "judge_unavailable";
 /** Reason recorded on the re-ask an uncited gate-failing rejection spends. */
 export const UNCITED_REJECTION_REASON = "uncited judge rejection spent its one bounded re-ask";
 
+/** The reason `parseJudge` throws when a pass carries a finding its own gate fails on. */
+export const PASS_CONTRADICTION_REASON = "judge passed the node with a finding this gate fails on";
+
 /**
  * @param {unknown} value
  * @returns {value is "none"|"advisory"|"blocking"}
@@ -56,6 +59,17 @@ function isReviewMode(value) {
 export function reviewMode(gate) {
   if (!gate || gate.enabled === false) return "none";
   return isReviewMode(gate.review) ? gate.review : DEFAULT_REVIEW_MODE;
+}
+
+/**
+ * The severities that stop a node under this gate. Only a blocking review stops
+ * one, so an advisory gate fails on nothing whatever its `failOn` declares.
+ *
+ * @param {{enabled?: boolean, review?: unknown, failOn?: string[]}|false|undefined|null} gate
+ * @returns {string[]}
+ */
+export function blockingSeverities(gate) {
+  return gate && reviewMode(gate) === "blocking" ? gate.failOn ?? ["critical"] : [];
 }
 
 /**
@@ -96,7 +110,7 @@ export function judgeVerdictEvidence(envelope) {
  * severity, no verdict the node could be failed on.
  *
  * @param {string} reason
- * @returns {{verdict: typeof INVALID_JUDGE_VERDICT, maxSeverity: "none", summary: string, findings: {severity: "minor"|"major"|"critical", description: string, evidence: string}[]}}
+ * @returns {{verdict: typeof INVALID_JUDGE_VERDICT, maxSeverity: "none", summary: string, findings: {severity: "minor"|"major"|"critical", item?: string, description: string, evidence: string}[]}}
  */
 export function invalidJudgeVerdict(reason) {
   const summary = boundedSummary(`judge produced no usable verdict: ${reason}`);
@@ -123,8 +137,8 @@ export function reviewNote(node) {
   if (node.status === "blocked" && node.error?.code === JUDGE_UNAVAILABLE_CODE) {
     return `needs you: ${JUDGE_UNAVAILABLE_CODE.replace(/_/g, " ")}`;
   }
-  if (nodeReviewMode(node) === "advisory" && verdict?.verdict === "fail") {
-    const count = Array.isArray(verdict.findings) ? verdict.findings.length : 0;
+  if (nodeReviewMode(node) === "advisory") {
+    const count = Array.isArray(verdict?.findings) ? verdict.findings.length : 0;
     if (count > 0) return `advisory: ${count} finding${count === 1 ? "" : "s"}`;
   }
   return null;
@@ -142,10 +156,13 @@ export function reviewNote(node) {
  */
 export function judgeReaskInstruction(reason) {
   if (reason === UNCITED_REJECTION_REASON) {
-    return "\n\nYour previous fail verdict cited no Definition of Done item id. Protocol: every finding of a fail verdict must cite the id of the judgment item it addresses. Deterministic items are already proven by the controller and must not be re-arbitrated. Re-issue the verdict JSON with every finding citing the judgment item id it addresses.";
+    return "\n\nYour previous fail verdict cited no Definition of Done item id. Protocol: every finding of a fail verdict carries the id of the judgment item it addresses in its `item` field. Deterministic items are already proven by the controller and must not be re-arbitrated. Re-issue the verdict JSON with every `item` filled.";
   }
   if (reason === JUDGE_ENVELOPE_REASON || reason === JUDGE_FINDING_ENVELOPE_REASON) {
     return "\n\nYour previous verdict did arrive, and its content was discarded unread: it overshot the envelope the schema states. Protocol: keep the arbitration exactly as it is and re-issue the same verdict JSON inside the envelope — a shorter `summary`, and findings whose `description` and `evidence` fit their limits. Do not drop a finding to make room; shorten its prose.";
+  }
+  if (reason === PASS_CONTRADICTION_REASON) {
+    return "\n\nYour previous verdict passed the node and reported a finding at a severity this gate fails on. Protocol: the two cannot both hold. Decide which is right and re-issue the verdict JSON: fail if the finding stands at that severity, or pass with the finding at the severity it deserves. Do not drop the finding.";
   }
   return "\n\nYour previous response did not carry exactly one usable verdict. Protocol: the verdict is one JSON object matching the required schema, and it must be the only content of your final message — no prose before or after it, and no second verdict. Re-issue the verdict JSON now.";
 }
