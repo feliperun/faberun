@@ -8,6 +8,7 @@ import { discoverCampaigns } from "../campaign/index.mjs";
 import { campaignsDir } from "../campaign/layout.mjs";
 import { renderCampaignProgress } from "../report/progress.mjs";
 import { errorMessage, readJsonTolerant } from "../util.mjs";
+import { findingText } from "../contract/judge-envelope.mjs";
 import { listNodeSnapshots, nodeSnapshotPath } from "../run/node-store.mjs";
 import { runsRoot } from "../run/paths.mjs";
 import { assertPrivateBind, loadBearerToken, resolveBindAddress } from "./boundary.mjs";
@@ -152,7 +153,7 @@ function findingsTab(gate) {
     summary: gate.summary ?? null,
     findings: (Array.isArray(gate.findings) ? gate.findings : []).map((finding) => ({
       severity: finding.severity,
-      description: finding.description,
+      description: findingText(finding),
       evidence: truncateChars(finding.evidence ?? "", 1024),
     })),
   };

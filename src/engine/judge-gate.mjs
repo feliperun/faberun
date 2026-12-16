@@ -600,9 +600,10 @@ function verificationCommands(evidence) {
 
 /**
  * A gate-failing judge verdict on a node with judgment items is a protocol
- * failure when none of its findings cites any judgment item id.
+ * failure when none of its findings cites any judgment item id, in the field
+ * the schema gives it or in its prose.
  *
- * @param {{verdict: string, findings: Array<{description: string, evidence: string}>}} verdict
+ * @param {{verdict: string, findings: Array<{item?: string, description: string, evidence: string}>}} verdict
  * @param {{definitionOfDone?: DefinitionOfDoneItem[]}} node
  * @returns {boolean}
  */
@@ -610,7 +611,7 @@ export function uncitedRejection(verdict, node) {
   const items = judgmentItems(node);
   if (verdict.verdict !== "fail" || items.length === 0) return false;
   const ids = new Set(items.map((item) => item.id));
-  return !verdict.findings.some((finding) => citesItem(finding.description, ids) || citesItem(finding.evidence, ids));
+  return !verdict.findings.some((finding) => [finding.item ?? "", finding.description, finding.evidence].some((text) => citesItem(text, ids)));
 }
 
 /** @param {string} text @param {Set<string>} ids @returns {boolean} */

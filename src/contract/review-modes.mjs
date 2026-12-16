@@ -110,7 +110,7 @@ export function judgeVerdictEvidence(envelope) {
  * severity, no verdict the node could be failed on.
  *
  * @param {string} reason
- * @returns {{verdict: typeof INVALID_JUDGE_VERDICT, maxSeverity: "none", summary: string, findings: {severity: "minor"|"major"|"critical", description: string, evidence: string}[]}}
+ * @returns {{verdict: typeof INVALID_JUDGE_VERDICT, maxSeverity: "none", summary: string, findings: {severity: "minor"|"major"|"critical", item?: string, description: string, evidence: string}[]}}
  */
 export function invalidJudgeVerdict(reason) {
   const summary = boundedSummary(`judge produced no usable verdict: ${reason}`);
@@ -156,7 +156,7 @@ export function reviewNote(node) {
  */
 export function judgeReaskInstruction(reason) {
   if (reason === UNCITED_REJECTION_REASON) {
-    return "\n\nYour previous fail verdict cited no Definition of Done item id. Protocol: every finding of a fail verdict must cite the id of the judgment item it addresses. Deterministic items are already proven by the controller and must not be re-arbitrated. Re-issue the verdict JSON with every finding citing the judgment item id it addresses.";
+    return "\n\nYour previous fail verdict cited no Definition of Done item id. Protocol: every finding of a fail verdict carries the id of the judgment item it addresses in its `item` field. Deterministic items are already proven by the controller and must not be re-arbitrated. Re-issue the verdict JSON with every `item` filled.";
   }
   if (reason === JUDGE_ENVELOPE_REASON || reason === JUDGE_FINDING_ENVELOPE_REASON) {
     return "\n\nYour previous verdict did arrive, and its content was discarded unread: it overshot the envelope the schema states. Protocol: keep the arbitration exactly as it is and re-issue the same verdict JSON inside the envelope — a shorter `summary`, and findings whose `description` and `evidence` fit their limits. Do not drop a finding to make room; shorten its prose.";

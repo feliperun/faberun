@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { judgePrompt, parseJudge } from "../../src/engine/prompts.mjs";
+import { judgePrompt, judgeSchema, parseJudge, retryPrompt } from "../../src/engine/prompts.mjs";
 import { runContract } from "../../src/engine/scheduler.mjs";
+import { uncitedRejection } from "../../src/engine/judge-gate.mjs";
 import { renderFindings } from "../../src/report/render.mjs";
 import { fixture, packet, writeContract } from "../helpers.mjs";
 import { nodeState } from "../runner-helpers.mjs";
@@ -16,7 +17,7 @@ import { nodeState } from "../runner-helpers.mjs";
 
 /** @typedef {import("../../src/engine/prompts.mjs").JudgeNode} JudgeNode */
 
-const definitionOfDone = [{ id: "works", text: "It works", judgment: true }];
+const definitionOfDone = /** @type {JudgeNode["definitionOfDone"]} */ ([{ id: "works", text: "It works", judgment: true }]);
 const BLOCKING = { review: "blocking", failOn: ["major", "critical"], maxRevisions: 0 };
 
 /** @param {"minor"|"major"|"critical"} severity @param {Record<string, unknown>} [finding] */
@@ -103,4 +104,35 @@ test("the judge prompt states which severities its gate fails on", () => {
   const node = /** @type {JudgeNode} */ (/** @type {unknown} */ ({ id: "build", taskPacket: packet(), definitionOfDone }));
   assert.match(judgePrompt({ ...node, gate: /** @type {JudgeNode["gate"]} */ (BLOCKING) }, "done"), /This gate fails on: major, critical\./u);
   assert.match(judgePrompt({ ...node, gate: { enabled: true, review: "advisory", failOn: ["critical"] } }, "done"), /This gate is advisory and fails on no severity\./u);
+});
+
+test("a finding names its item in a field, and prose that cites the id still counts", () => {
+  const item = judgeSchema({ definitionOfDone: [...definitionOfDone, { id: "proven", text: "t", proof: { kind: "path", ref: "a.mjs" } }] }).properties.findings.items;
+  assert.deepEqual(item.properties.item.enum, ["works", "none"], "only the judgment items are the judge's to name");
+  assert.deepEqual(item.required.slice().sort(), Object.keys(item.properties).sort(), "OpenAI structured output rejects an optional property");
+
+  /** @param {Record<string, unknown>} finding */
+  const fail = (finding) => parseJudge(JSON.stringify({ ...passWith("major", finding), verdict: "fail" }), BLOCKING);
+  assert.equal(fail({ item: "works" }).findings[0].item, "works");
+  assert.equal(fail({ item: " [works] " }).findings[0].item, "works", "the checklist prints ids in brackets and judges copy them");
+  assert.equal("item" in fail({ item: "none" }).findings[0], false);
+  assert.throws(() => fail({ item: "w".repeat(257) }), /judge finding exceeds limits/u);
+
+  assert.equal(uncitedRejection(fail({ item: "works" }), { definitionOfDone }), false);
+  assert.equal(uncitedRejection(fail({ description: "[works] does not hold" }), { definitionOfDone }), false, "a harness without a schema sends no item");
+  assert.equal(uncitedRejection(fail({ item: "none" }), { definitionOfDone }), true);
+  assert.equal(uncitedRejection(fail({ item: "another" }), { definitionOfDone }), true, "an id the node does not declare is no citation");
+
+  const node = /** @type {Parameters<typeof retryPrompt>[0]} */ ({ prompt: "Do it." });
+  assert.match(retryPrompt(node, fail({ item: "works" })), /\[major\] \[works\] a stale comment/u, "the revision worker reads which item failed");
+});
+
+test("a rejection that names its item only in the field spends no second judge call", async () => {
+  const { result, state, prompts } = await judged("judge-item-field", [{ ...passWith("major", { item: "works" }), verdict: "fail" }]);
+  assert.equal(state.status, "exhausted", state.error?.message);
+  assert.equal(state.error?.code, "revision_cap");
+  assert.equal(prompts.length, 1);
+  assert.equal(state.gate?.findings[0].item, "works");
+  assert.match(readFileSync(join(result.runDir, "judge.build.schema.json"), "utf8"), /"works"/u);
+  assert.match(renderFindings(result.runDir), /\[major\] \[works\] a stale comment/u);
 });

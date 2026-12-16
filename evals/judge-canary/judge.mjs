@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JUDGE_SCHEMA, judgePrompt } from "../../src/engine/prompts.mjs";
+import { judgePrompt, judgeSchema } from "../../src/engine/prompts.mjs";
 import { normalizeProviderAvailability, normalizeProviderResult, providerCommand } from "../../src/harnesses/index.mjs";
 import { sealedDiffPaths } from "../judge-canary.mjs";
 import { providerEnv } from "../paired/lib.mjs";
@@ -22,14 +22,16 @@ import { recordInvocationWindows } from "../../src/run/usage-windows.mjs";
  * The node the product's judge prompt reads, built from the sealed case: the
  * task's own node id, its packet and its Definition of Done. None of the three
  * carries the case id, the label or the defect's description, which stay in
- * `case.json` for the score and never reach the judge.
+ * `case.json` for the score and never reach the judge. The gate is the blocking
+ * one the paired arms declare, because the prompt states what the gate fails on.
  *
  * @param {CanaryArtifact} artifact
- * @returns {{id: string, definitionOfDone: Record<string, unknown>[], taskPacket: Record<string, unknown>}}
+ * @returns {{id: string, gate: {review: "blocking", failOn: string[]}, definitionOfDone: Record<string, unknown>[], taskPacket: Record<string, unknown>}}
  */
 export function canaryJudgeNode(artifact) {
   return {
     id: artifact.nodeId,
+    gate: { review: "blocking", failOn: ["major", "critical"] },
     definitionOfDone: artifact.definitionOfDone,
     taskPacket: artifact.taskPacket,
   };
@@ -46,11 +48,12 @@ export function canaryJudgeNode(artifact) {
  * @param {{runtime: Record<string, unknown>, artifact: CanaryArtifact, prompt: string, workspace: string}} input
  * @returns {Promise<{result: string, usage?: Record<string, unknown>, costUsd?: number|null}>}
  */
-async function askHarnessJudge({ runtime, prompt, workspace }) {
+async function askHarnessJudge({ runtime, artifact, prompt, workspace }) {
   const schemaDir = mkdtempSync(join(tmpdir(), "faberun-judge-schema-"));
   const schemaPath = join(schemaDir, "judge.schema.json");
-  writeFileSync(schemaPath, `${JSON.stringify(JUDGE_SCHEMA, null, 2)}\n`);
-  const command = providerCommand(/** @type {any} */ (runtime), prompt, { schema: JUDGE_SCHEMA, schemaPath });
+  const schema = judgeSchema(/** @type {any} */ (canaryJudgeNode(artifact)));
+  writeFileSync(schemaPath, `${JSON.stringify(schema, null, 2)}\n`);
+  const command = providerCommand(/** @type {any} */ (runtime), prompt, { schema, schemaPath });
   let collected;
   try {
     collected = await spawnCommand(command, workspace, providerEnv(command.env));

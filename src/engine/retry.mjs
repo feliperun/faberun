@@ -15,6 +15,7 @@
  * exhausted run budget needs `--max-input-tokens <n>`.
  */
 import { Buffer } from "node:buffer";
+import { findingText } from "../contract/judge-envelope.mjs";
 import { PREVIOUS_ATTEMPT_EVIDENCE_MAX_BYTES } from "../contract/snapshot.mjs";
 
 /** Heading of the section appended to a retried attempt's worker and judge prompt. */
@@ -270,7 +271,7 @@ export function renderPreviousAttemptSection(state) {
   if (findings.length) {
     parts.push(`Judge findings (verdict ${state.gate?.verdict ?? "unknown"}, maxSeverity ${state.gate?.maxSeverity ?? "none"}):`);
     for (const finding of findings) {
-      parts.push(`- [${finding.severity}] ${bounded(finding.description, 1024)}`);
+      parts.push(`- [${finding.severity}] ${bounded(findingText(finding), 1024)}`);
       if (finding.evidence) parts.push(`  Evidence: ${bounded(finding.evidence, 1024)}`);
     }
   }

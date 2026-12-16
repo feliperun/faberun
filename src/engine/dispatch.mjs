@@ -17,7 +17,7 @@
  * materialization continues an already-running session and stays on its
  * existing path.
  */
-import { JUDGE_SCHEMA, appendSandboxNotice, judgePrompt, splitPreviousAttemptSection } from "./prompts.mjs";
+import { appendSandboxNotice, judgePrompt, judgeSchema, splitPreviousAttemptSection } from "./prompts.mjs";
 import { LockLostError } from "../run/lock.mjs";
 import { TOOL_OUTPUT_LIMIT_BYTES } from "../harnesses/exec-jsonl/index.mjs";
 import {
@@ -629,13 +629,17 @@ export async function startJudge(contract, node, state, runDir, running, workerR
     } catch {
       judgeBaseline = null;
     }
+    // Written at every dispatch: the schema is controller code, not run
+    // evidence, so a run resumed after a schema fix must be judged under it.
+    const schema = judgeSchema(node);
+    const schemaPath = join(runDir, `judge.${node.id}.schema.json`);
+    writeJsonAtomic(schemaPath, schema);
     const job = startProcess({
       contract, node, state, runtime, workspace,
       prompt: phasePlan.prompt,
       paths, phase: "judge",
       commandOptions: invocationCommandOptions(contract, node, state, runtime, phasePlan, runDir, lock, {
-        schema: JUDGE_SCHEMA,
-        schemaPath: join(runDir, "judge.schema.json"),
+        schema, schemaPath,
       }),
       onInvocation: (invocation, currentJob) => {
         stampInvocation(invocation, contract, node, runtime, state, runDir, "judge", phasePlan.mode, phasePlan.continuationId);

@@ -189,8 +189,8 @@ test("no label, kind, case id or defect description reaches the judge prompt", (
     // The family name alone is not asserted: a task's own prose legitimately
     // names a vendor ("Anthropic's soft session-limit stop"). The runtime id,
     // the serialized metadata and the authoredBy key are what a leak exposes,
-    // so the judge-facing node is also pinned to its three fields.
-    assert.deepEqual(Object.keys(canaryJudgeNode(entry)).sort(), ["definitionOfDone", "id", "taskPacket"], `${entry.id}'s judge node is only the judge-facing fields`);
+    // so the judge-facing node is also pinned to its four fields.
+    assert.deepEqual(Object.keys(canaryJudgeNode(entry)).sort(), ["definitionOfDone", "gate", "id", "taskPacket"], `${entry.id}'s judge node is only the judge-facing fields`);
     // Only the tree under review tells one case of a task from another: with
     // the diff-path list set aside, every case of a task reads the same prompt.
     const withoutPaths = prompt.replace(/Controller diff paths:\n[\s\S]*?\n\n/u, "");

@@ -10,6 +10,7 @@
  */
 import { Buffer } from "node:buffer";
 import { MAX_SCOPE_FINDING_PATHS } from "./scope-findings.mjs";
+import { JUDGE_LIMITS } from "./judge-envelope.mjs";
 import { REVIEW_MODES } from "./review-modes.mjs";
 import { SAME_VENDOR_REVIEW_MODE } from "./judge-independence.mjs";
 import { assertObject, boundedString, nonNegativeInteger, nonNegativeNumber, positiveInteger, positiveNumber, rejectUnknown, requireId, requireInteger, requirePacketHash, requireString, requireTimestamp } from "./assert.mjs";
@@ -43,7 +44,7 @@ const GATE_VERDICTS = new Set(["pass", "fail", "invalid_judge_output"]);
 const NODE_STATUSES = new Set(["pending", "running", "done", "no-op", "blocked", "failed", "exhausted", "stalled", "canceled"]);
 const NODE_PHASES = new Set(["waiting", "worker", "judge", "complete", "dependency", "canceled"]);
 const GATE_RESULT_FIELDS = new Set(["verdict", "maxSeverity", "summary", "findings"]);
-const FINDING_FIELDS = new Set(["severity", "description", "evidence"]);
+const FINDING_FIELDS = new Set(["severity", "item", "description", "evidence"]);
 const ERROR_FIELDS = new Set(["code", "message", "exhaustedUntil"]);
 const USAGE_FIELDS = new Set(["inputTokens", "outputTokens", "cacheReadInputTokens"]);
 const MAX_ROUTING_HISTORY = 64;
@@ -398,6 +399,7 @@ function validateGateResult(value, label) {
     if (typeof severity !== "string" || !["minor", "major", "critical"].includes(severity)) {
       throw new TypeError(`${label}.findings[${index}].severity is invalid`);
     }
+    if (finding.item !== undefined) boundedString(finding.item, `${label}.findings[${index}].item`, JUDGE_LIMITS.itemBytes);
     if (typeof finding.description !== "string") {
       throw new TypeError(`${label}.findings[${index}].description must be a string`);
     }

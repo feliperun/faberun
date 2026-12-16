@@ -4,6 +4,7 @@ import { validateContract } from "../contract/index.mjs";
 import { readJson, writeJsonAtomic } from "../run/store.mjs";
 import { lockStale, pidAlive, readLock } from "../run/lock.mjs";
 import { scopeFindingsNote, verificationArtifactsNote } from "../contract/scope-findings.mjs";
+import { findingText } from "../contract/judge-envelope.mjs";
 import { reviewNote } from "../contract/review-modes.mjs";
 import { SAME_PROVIDER_REVIEW_LABEL } from "../contract/judge-independence.mjs";
 import { validateNodeSnapshot, validateRunMetadata } from "../contract/snapshot.mjs";
@@ -552,7 +553,7 @@ export function renderFindings(runDir) {
   for (const node of nodes) {
     const gate = node.gate;
     if (gate?.findings?.length) {
-      const listed = gate.findings.map((finding) => `- [${finding.severity}] ${finding.description}\n  Evidence: ${finding.evidence}`).join("\n");
+      const listed = gate.findings.map((finding) => `- [${finding.severity}] ${findingText(finding)}\n  Evidence: ${finding.evidence}`).join("\n");
       const advisory = node.status !== "exhausted";
       const heading = advisory ? `## ${node.id} (advisory · the node ${node.status})` : `## ${node.id}`;
       sections.push(`${heading}\n\nGate verdict: ${gate.verdict} (${gate.maxSeverity}). ${gate.summary}\n\n${listed}`);

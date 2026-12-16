@@ -1,12 +1,12 @@
 import { validateWorkerResult } from "../contract/worker-result.mjs";
 import { scopeFindingsPromptSection } from "../contract/scope-findings.mjs";
-import { JUDGE_ENVELOPE_REASON, JUDGE_FINDING_ENVELOPE_REASON, JUDGE_LIMITS } from "../contract/judge-envelope.mjs";
+import { JUDGE_ENVELOPE_REASON, JUDGE_FINDING_ENVELOPE_REASON, JUDGE_LIMITS, findingText } from "../contract/judge-envelope.mjs";
 import { RESERVED_OWNER_DECISIONS, uncoveredReservedOwnerDecisions } from "../contract/articles.mjs";
 import { PASS_CONTRADICTION_REASON, blockingSeverities } from "../contract/review-modes.mjs";
 import { harnessCapabilities } from "../harnesses/index.mjs";
 
 /** @typedef {{id: string, gate?: {enabled?: boolean, review?: unknown, failOn?: string[]}|false|null, definitionOfDone: import("../contract/definition-of-done.mjs").DefinitionOfDoneItem[], taskPacket: {mode?: "execution"|"discovery"|"autonomous", objective: string, instructions: string[], decisions?: string[], writeFiles?: string[], writeRoots?: string[], verification: {argv: string[]}[]}}} JudgeNode */
-/** @typedef {{verdict: "pass"|"fail"|"invalid_judge_output", maxSeverity: "none"|"minor"|"major"|"critical", summary: string, findings: {severity: "minor"|"major"|"critical", description: string, evidence: string}[]}} JudgeVerdict */
+/** @typedef {{verdict: "pass"|"fail"|"invalid_judge_output", maxSeverity: "none"|"minor"|"major"|"critical", summary: string, findings: import("../contract/index.mjs").Finding[]}} JudgeVerdict */
 
 /**
  * A node whose work is over and whose outcome needs nothing more from the
@@ -51,10 +51,11 @@ export const JUDGE_SCHEMA = {
         additionalProperties: false,
         properties: {
           severity: { type: "string", enum: ["minor", "major", "critical"] },
+          item: { type: "string", enum: ["none"], description: "Id of the Definition of Done judgment item this finding addresses, or none." },
           description: { type: "string" },
           evidence: { type: "string" },
         },
-        required: ["severity", "description", "evidence"],
+        required: ["severity", "item", "description", "evidence"],
       },
     },
   },
@@ -70,6 +71,19 @@ export const JUDGE_SCHEMA = {
   // sends the empty array.
   required: ["verdict", "maxSeverity", "summary", "findings"],
 };
+
+/**
+ * The schema one node's judge answers under: the same shape for every node,
+ * with the judgment items this one declares as the only ids a finding may name.
+ *
+ * @param {{definitionOfDone: import("../contract/definition-of-done.mjs").DefinitionOfDoneItem[]}} node
+ * @returns {typeof JUDGE_SCHEMA}
+ */
+export function judgeSchema(node) {
+  const schema = structuredClone(JUDGE_SCHEMA);
+  schema.properties.findings.items.properties.item.enum = [...node.definitionOfDone.filter((item) => item.judgment === true).map((item) => item.id), "none"];
+  return schema;
+}
 
 /**
  * A pass may carry findings: a judge that approves and notes a stale comment
@@ -110,8 +124,12 @@ export function parseJudge(result, gate) {
       throw new Error("judge finding is invalid");
     }
     if (Buffer.byteLength(record.description, "utf8") > JUDGE_LIMITS.descriptionBytes || Buffer.byteLength(record.evidence, "utf8") > JUDGE_LIMITS.evidenceBytes) throw new Error(JUDGE_FINDING_ENVELOPE_REASON);
+    // Absent from a harness that takes no schema; the prose is searched then.
+    const item = typeof record.item === "string" ? record.item.trim().replace(/^\[(.*)\]$/su, "$1") : "";
+    if (Buffer.byteLength(item, "utf8") > JUDGE_LIMITS.itemBytes) throw new Error(JUDGE_FINDING_ENVELOPE_REASON);
     return {
       severity: /** @type {"minor"|"major"|"critical"} */ (severity),
+      ...(item && item !== "none" ? { item } : {}),
       description: record.description,
       evidence: record.evidence,
     };
@@ -324,9 +342,9 @@ export function judgePrompt(node, workerResult, context = {}) {
     "An observation that leaves every item satisfied does not turn a pass into a fail: keep verdict pass and report it in findings as minor. " +
     (node.definitionOfDone.length
       ? "Arbitrate only the judgment items; deterministic items are already proven by the controller and must not be re-arbitrated. " +
-        "Use pass only when every judgment item is satisfied. Every finding must cite the id of the judgment item it addresses; a fail verdict whose findings cite no id is a protocol failure."
+        "Use pass only when every judgment item is satisfied. Every finding carries the id of the judgment item it addresses in `item`, or none when it addresses none; a fail verdict whose findings name no item is a protocol failure."
       : "Use pass only when every Definition of Done item is satisfied. " +
-        "Assess every Definition of Done item by its id and cite the id you are addressing in each finding.") +
+        "With no item ids to name, every finding's `item` is none.") +
     // The variable state trails every stable instruction, including the
     // output-schema rules, so the cacheable prefix ends at the section's
     // heading and dispatch's assembly keeps it last when it re-appends.
@@ -383,12 +401,12 @@ function judgeDoDChecklist(items, deterministic) {
 
 /**
  * @param {{prompt: string}} node
- * @param {{summary: string, findings: {severity: "minor"|"major"|"critical", description: string, evidence: string}[]}} verdict
+ * @param {{summary: string, findings: {severity: "minor"|"major"|"critical", item?: string, description: string, evidence: string}[]}} verdict
  * @returns {string}
  */
 export function retryPrompt(node, verdict) {
   const findings = verdict.findings
-    .map((finding) => `- [${finding.severity}] ${boundedPromptText(finding.description, 2 * 1024)} Evidence: ${boundedPromptText(finding.evidence, 4 * 1024)}`)
+    .map((finding) => `- [${finding.severity}] ${boundedPromptText(findingText(finding), 2 * 1024)} Evidence: ${boundedPromptText(finding.evidence, 4 * 1024)}`)
     .join("\n");
   const prompt = `${node.prompt}\n\nA quality gate rejected the previous attempt. Fix the current working tree in place inside the closed context above.\n` +
     `Gate summary: ${boundedPromptText(verdict.summary, 4 * 1024)}\n${findings}`;
