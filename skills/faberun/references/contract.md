@@ -330,7 +330,7 @@ The revision budget counts rejections, not worker starts; a resume or a
 crash-restart never consumes one. Deterministic `verification` commands run once by default
 before any judge and the judge reviews the recorded results, never
 re-running them (`repeat` opts into re-running a flaky check). A judge
-output is `pass` only with empty `findings` and `maxSeverity: none`; for
+`pass` may carry findings below `failOn`; for
 Codex judges, normalization selects the last parseable JSON agent message.
 Zero or multiple verdict-shaped messages, a dead judge, or a wall-clock kill
 is a review-protocol defect, not a verdict — one bounded re-ask; if that
