@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.33.2](https://github.com/feliperun/faberun/compare/v0.33.1...v0.33.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **engine:** resume on an upgraded harness and refuse a doomed launch early ([#111](https://github.com/feliperun/faberun/issues/111)) ([2d3e92b](https://github.com/feliperun/faberun/commit/2d3e92b6f0d312511000223f60270f98d8640c6d))
+
 ## [0.33.1](https://github.com/feliperun/faberun/compare/v0.33.0...v0.33.1) (2026-12-16)
 
 
