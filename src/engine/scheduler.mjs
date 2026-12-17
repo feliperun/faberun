@@ -236,6 +236,9 @@ export async function runContract(contractPath, options = {}) {
   const absoluteContractPath = resolve(contractPath);
   const contract = validateContractForLaunch(JSON.parse(readFileSync(absoluteContractPath, "utf8")), absoluteContractPath, { baseRef: options.baseRef });
   const runDir = runDirectory(contract.cwd, contract.id);
+  // Before the directory exists: an unknown campaign must not occupy the id.
+  const runsDir = runsRoot(contract.cwd);
+  const campaign = resolveCampaign(runsDir, contract.campaignId);
   if (existsSync(runDir)) {
     // A cancelled run is the one prior occupant of this id a fresh launch may
     // move aside on its own: `cancel` already released the git names (the run
@@ -249,7 +252,6 @@ export async function runContract(contractPath, options = {}) {
     if (!wasCanceled) throw new Error(`run already exists: ${runDir}`);
     archiveCanceledRunDir(runDir);
   }
-  mkdirSync(runsRoot(contract.cwd), { recursive: true });
   try {
     mkdirSync(runDir);
   } catch (error) {
@@ -276,8 +278,6 @@ export async function runContract(contractPath, options = {}) {
     const sourceIdentity = await captureRunIdentity(contract, scopeBoundaries);
     const integrationRef = createRunRef(contract.cwd, contract.id, sourceIdentity.gitHead);
     lock.assert();
-    const runsDir = runsRoot(contract.cwd);
-    const campaign = resolveCampaign(runsDir, contract.campaignId);
     writeJsonAtomic(join(runDir, "run.json"), createRunMetadata(lock, sourceIdentity, {}, integrationRef));
     registerRun(campaign.path, contract.id);
     renderCampaignHandoffSafely(campaign, runsDir, runDir);

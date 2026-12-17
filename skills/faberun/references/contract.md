@@ -96,7 +96,8 @@ discovery packet has empty `writeFiles`; with an empty `readFiles` it may
 read the repository read-only to produce an execution packet — the one
 exception to closed scope — otherwise it is closed to the listed files. Each
 `verification` entry is `{argv, cwd?, timeoutSec? (default 120, max 600),
-repeat? (default 1, max 8), env?, requirementId?}` — at most 32 commands, 64
+repeat? (default 1, max 8), env?, requirementId?}` — at most 32 commands
+(shared and final sets included), 64
 argv items, 32 KiB argv bytes per command. `requirementId` names the spec
 requirement this command proves, changing nothing about how it runs: it is
 what lets `contract validate` report two copies of one proof that have stopped
@@ -329,7 +330,7 @@ The revision budget counts rejections, not worker starts; a resume or a
 crash-restart never consumes one. Deterministic `verification` commands run once by default
 before any judge and the judge reviews the recorded results, never
 re-running them (`repeat` opts into re-running a flaky check). A judge
-output is `pass` only with empty `findings` and `maxSeverity: none`; for
+`pass` may carry findings below `failOn`; for
 Codex judges, normalization selects the last parseable JSON agent message.
 Zero or multiple verdict-shaped messages, a dead judge, or a wall-clock kill
 is a review-protocol defect, not a verdict — one bounded re-ask; if that

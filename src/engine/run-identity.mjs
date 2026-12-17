@@ -243,7 +243,8 @@ export function recordedBaseRef(metadata) {
 /**
  * Capture the run's source identity, including one version-only probe per
  * distinct routed runtime (a local binary call, no model tokens) so a later
- * resume can refuse a harness that was upgraded or broke mid-campaign.
+ * resume can report a harness that was upgraded mid-campaign and refuse one
+ * that broke.
  *
  * @param {ValidatedContract} contract
  * @param {Map<string, import("../repo/workspace.mjs").WorkspaceScopeBoundary>} scopeBoundaries
@@ -267,7 +268,10 @@ export async function captureRunIdentity(contract, scopeBoundaries, baseRef = pe
  * orchestrator commit between attempts, so a retry in place expects the branch
  * to have moved on — while a non-descendant HEAD is still drift. A dirty-tree
  * fingerprint mismatch is only a warning: the fingerprint covers the whole
- * tree, so any committed work between attempts changes it.
+ * tree, so any committed work between attempts changes it. An upgraded harness
+ * is a warning too: provider CLIs update themselves, so refusing stranded a run
+ * until the operator pinned the old binary (measured 2026-12: one patch release
+ * in the middle of a run). A harness that reports no version still refuses.
  *
  * @param {SourceIdentity|undefined} expected
  * @param {SourceIdentity|undefined} actual
@@ -285,6 +289,8 @@ export function assertSourceUnchanged(expected, actual) {
       const expectedVersions = /** @type {Record<string, string|null>} */ (expectedRecord?.[field] ?? {});
       const actualVersions = /** @type {Record<string, string|null>} */ (actualRecord?.[field] ?? {});
       const ids = new Set([...Object.keys(expectedVersions), ...Object.keys(actualVersions)]);
+      /** @type {Set<string>} */
+      const upgrades = new Set();
       for (const id of ids) {
         const expectedVersion = expectedVersions[id] ?? null;
         const actualVersion = actualVersions[id] ?? null;
@@ -292,8 +298,11 @@ export function assertSourceUnchanged(expected, actual) {
         if (expectedVersion === null || actualVersion === null) {
           throw new Error(`harness probe unavailable for ${id}; resume refused`);
         }
-        throw new Error("source drift detected in harnessVersions; resume refused");
+        upgrades.add(`${expectedVersion} -> ${actualVersion}`);
       }
+      // One line however many runtimes moved: run.json holds at most 8 warnings
+      // of 1 KiB, and a version string is whatever the CLI printed.
+      if (upgrades.size) warnings.push(`harness version changed since the run started; the run continues on the current one: ${[...upgrades].join(", ")}`.slice(0, 512));
       continue;
     }
     if (field === "gitHead" && stableJson(expectedRecord?.gitHead ?? null) !== stableJson(actualRecord?.gitHead ?? null)) {

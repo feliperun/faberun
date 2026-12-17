@@ -1,12 +1,16 @@
 import "../scoped-home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { controllerSnapshotIdentity } from "../../src/engine/run-identity.mjs";
-import { RUNS_DIR_NAME } from "../../src/run/paths.mjs";
+import { RUNS_DIR_NAME, runDirectory } from "../../src/run/paths.mjs";
+import { runContract } from "../../src/engine/scheduler.mjs";
+import { initializeCampaign } from "../../src/campaign/index.mjs";
+import { runsRoot } from "../../src/run/paths.mjs";
+import { fixture, withFakeCodex, writeContract } from "../helpers.mjs";
 
 /**
  * The controller identity hashes the executable snapshot, never the runner's
@@ -27,4 +31,16 @@ test(`controllerSnapshotIdentity's hash is unchanged by writes under ${RUNS_DIR_
   writeFileSync(join(snapshotPath, "controller.mjs"), "export const version = 2;\n");
   const afterSourceChange = controllerSnapshotIdentity(snapshotPath).sha;
   assert.notEqual(afterSourceChange, afterRunsWrite, "a change to tracked source does move the controller identity");
+});
+
+test("a launch against an unknown campaign leaves the run id free", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "unknown-campaign-"));
+  const path = writeContract(directory, fixture({ id: "unknown-campaign-run", pollIntervalMs: 10 }));
+  writeFileSync(path, JSON.stringify(fixture({ id: "unknown-campaign-run", campaignId: "not-created", pollIntervalMs: 10 })));
+  await withFakeCodex(directory, "pass", async () => {
+    await assert.rejects(() => runContract(path), /campaign not found/u);
+    assert.equal(existsSync(runDirectory(directory, "unknown-campaign-run")), false);
+    initializeCampaign(runsRoot(directory), { campaignId: "not-created", goal: "created after the refusal" });
+    assert.equal((await runContract(path)).ok, true);
+  });
 });

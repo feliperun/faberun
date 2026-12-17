@@ -154,3 +154,32 @@ test("preflight times the shared verification once, under sharedVerification", (
   assert.equal(invoked.filter((file) => file === "shared-ratchet").length, 1, "measured once, not once per node");
   assert.ok(checks.some((check) => check.name.includes("shared-ratchet")), "the shared command is reported");
 });
+
+test("a contract whose summed commands exceed the ceiling is refused before launch", () => {
+  const directory = mkdtempSync(join(tmpdir(), "command-ceiling-"));
+  /** @param {number} count @param {string} marker */
+  const commands = (count, marker) => Array.from({ length: count }, (_, index) => ({ argv: passing(`${marker}-${index}`) }));
+  /** @param {number} final */
+  const contract = (final) => fixture({
+    id: "command-ceiling",
+    nodes: [
+      { id: "first", type: "backend", gate: false, taskPacket: packet({ verification: commands(20, "first") }) },
+      { id: "last", type: "backend", gate: false, dependsOn: ["first"], taskPacket: packet({ verification: commands(20, "last") }) },
+    ],
+    sharedVerification: commands(10, "shared"),
+    finalVerification: commands(final, "final"),
+  });
+  const path = writeContract(directory, contract(2));
+  assert.equal(validateContract(contract(2), path).nodes.length, 2, "32 summed commands fit");
+  assert.throws(
+    () => validateContract(contract(3), path),
+    (/** @type {Error} */ error) => {
+      assert.match(error.message, /nodes\[1\] \(last\) would run 33 verification commands/u);
+      assert.match(error.message, /20 in its packet, 10 in contract\.sharedVerification, 3 in contract\.finalVerification/u);
+      assert.doesNotMatch(error.message, /\(first\)/u, "only the node that closes the phase carries the final set");
+      return true;
+    },
+  );
+  const stored = contract(3);
+  assert.equal(validateContract(stored, path, { persisted: true }).nodes.length, 2, "a run already on disk stays readable");
+});
