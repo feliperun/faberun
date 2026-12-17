@@ -1,7 +1,7 @@
 import "../scoped-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, orphan, withFakeCodex, writeContract } from "../helpers.mjs";
@@ -81,22 +81,26 @@ test("resume refuses with probe unavailability when the harness version stays un
   );
 });
 
-test("resume still refuses concrete harness version changes as drift", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "runner-probe-drift-"));
-  const path = writeContract(directory, fixture({ id: "probe-drift-run", pollIntervalMs: 10 }));
+test("resume continues on an upgraded harness and records the change", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "runner-probe-upgrade-"));
+  const path = writeContract(directory, fixture({ id: "probe-upgrade-run", pollIntervalMs: 10 }));
   const runDir = await withFakeCodex(directory, "pass", async () => (await runContract(path)).runDir);
+  const recorded = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8")).sourceIdentity.harnessVersions.luna;
   orphan(runDir, "build");
 
   const upgraded = fakeCodexProbe({ failures: 0, version: "fake-codex 9.9.9" });
   const previous = process.env.FABERUN_CODEX_BIN;
   process.env.FABERUN_CODEX_BIN = upgraded;
   try {
-    await assert.rejects(
-      () => resumeRun(runDir),
-      /source drift detected in harnessVersions/u,
-    );
+    const resumed = await resumeRun(runDir);
+    assert.equal(resumed.ok, true);
   } finally {
     if (previous === undefined) delete process.env.FABERUN_CODEX_BIN;
     else process.env.FABERUN_CODEX_BIN = previous;
   }
+  const metadata = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8"));
+  assert.equal(metadata.sourceIdentity.harnessVersions.luna, "fake-codex 9.9.9");
+  const warnings = metadata.identityWarnings.filter((/** @type {string} */ line) => line.startsWith("harness version changed"));
+  assert.equal(warnings.length, 1, "runtimes sharing one harness produce one warning");
+  assert.ok(warnings[0].includes(`${recorded} -> fake-codex 9.9.9`), warnings[0]);
 });
