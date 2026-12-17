@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { loadTaskPacket, renderWorkerPrompt, validateEnvPassthrough } from "./task-packet.mjs";
 import { RESERVED_ARTICLES } from "./articles.mjs";
 import { judgmentReasonWarnings, unquotedFilterValueWarnings, validateDefinitionOfDone } from "./definition-of-done.mjs";
-import { validateFinalVerification, validateSharedVerification } from "./final-verification.mjs";
+import { assertCommandCeiling, validateFinalVerification, validateSharedVerification } from "./final-verification.mjs";
 import { VERIFICATION_LIMITS, requirementProofWarnings } from "./verification.mjs";
 import {
   validateCapabilityRequirements,
@@ -360,6 +360,7 @@ export function validateContract(raw, contractPath, options = {}) {
   // them: a layer covered by a shared or final command is covered.
   const finalVerification = validateFinalVerification(raw.finalVerification, "contract.finalVerification");
   const sharedVerification = validateSharedVerification(raw.sharedVerification, "contract.sharedVerification");
+  if (!persisted) assertCommandCeiling({ nodes, sharedVerification, finalVerification });
   const contractCommands = [...finalVerification ?? [], ...sharedVerification ?? []].map((command) => command.argv.join(" "));
   const contractWrites = new Set(nodes.flatMap((node) => node.taskPacket.writeFiles ?? []));
   const warnings = [

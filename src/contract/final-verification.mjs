@@ -15,7 +15,7 @@
  */
 
 import { Buffer } from "node:buffer";
-import { validateVerificationCommands } from "./verification.mjs";
+import { VERIFICATION_LIMITS, validateVerificationCommands } from "./verification.mjs";
 import { assertObject, nonNegativeInteger, positiveInteger, rejectUnknown, requireInteger, requireString, requireTimestamp } from "./assert.mjs";
 
 /** @typedef {Record<string, unknown>} JsonObject */
@@ -124,6 +124,29 @@ export function finalVerificationCommands(contract, node, settledIds) {
   const siblings = contract.nodes.filter((candidate) => candidate.id !== node.id && phaseTerminalNode(contract, candidate));
   const isLastToClose = siblings.every((sibling) => settledIds.has(sibling.id));
   return isLastToClose ? commands : [];
+}
+
+/**
+ * Refuse a contract with a node whose integration candidate would run more
+ * commands than one verification accepts. Each list is within the ceiling on
+ * its own; only their sum is not, and the controller meets that sum when it
+ * verifies the node, after its worker has been paid for. Any phase-terminal
+ * node counts the final set, because any of them may be the last to settle.
+ *
+ * @param {{nodes: {id: string, dependsOn: string[], taskPacket: {verification?: VerificationCommand[]}}[], sharedVerification?: VerificationCommand[], finalVerification?: VerificationCommand[]}} contract
+ * @returns {void}
+ */
+export function assertCommandCeiling(contract) {
+  const shared = sharedVerificationCommands(contract).length;
+  const over = contract.nodes.flatMap((node, index) => {
+    const own = node.taskPacket.verification?.length ?? 0;
+    const final = finalVerificationCommands(contract, node).length;
+    const total = own + shared + final;
+    return total <= VERIFICATION_LIMITS.maxCommands ? [] : [
+      `nodes[${index}] (${node.id}) would run ${total} verification commands: ${own} in its packet, ${shared} in contract.sharedVerification, ${final} in contract.finalVerification`,
+    ];
+  });
+  if (over.length) throw new TypeError(`a node may run at most ${VERIFICATION_LIMITS.maxCommands} verification commands in all; ${over.join("; ")}`);
 }
 
 /**
