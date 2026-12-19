@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.34.0](https://github.com/feliperun/faberun/compare/v0.33.2...v0.34.0) (2026-12-19)
+
+
+### Features
+
+* **engine:** staged verification, sharper retry evidence and recoverable scope writes ([#113](https://github.com/feliperun/faberun/issues/113)) ([8daf6be](https://github.com/feliperun/faberun/commit/8daf6be1a7afcab1daed7a54d44df0325e5175fc))
+
 ## [0.33.2](https://github.com/feliperun/faberun/compare/v0.33.1...v0.33.2) (2026-12-17)
 
 
