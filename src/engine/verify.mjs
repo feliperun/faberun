@@ -274,6 +274,10 @@ export async function executeControllerVerification(contract, runDir, node, stat
     const result = await parkDuringProof(() => withProofSlot(contract, workspace, () => runVerification(commands, workspace, {
       logDir: join(runDir, "logs", `${node.id}.${state.attempt}.verification`),
       writeFiles: node.taskPacket.writeFiles ?? [],
+      // The attempt pass only: a red attempt goes back to its worker, so the
+      // long proofs after its first failure wait for the retry. The candidate
+      // pass below runs every command, since it decides integration.
+      skipLongAfterFailure: true,
       onAttemptStart: (attempt) => persistVerificationAttempt(runDir, state, lock, attempt, progressFor(attempt)),
       onAttemptSpawn: (attempt) => persistVerificationAttempt(runDir, state, lock, attempt, progressFor(attempt)),
       onAttemptComplete: (attempt) => persistVerificationAttempt(runDir, state, lock, {

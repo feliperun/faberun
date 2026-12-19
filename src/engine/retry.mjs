@@ -17,6 +17,8 @@
 import { Buffer } from "node:buffer";
 import { findingText } from "../contract/judge-envelope.mjs";
 import { PREVIOUS_ATTEMPT_EVIDENCE_MAX_BYTES } from "../contract/snapshot.mjs";
+import { commandFailureExcerpt } from "../contract/failure-excerpt.mjs";
+import { VERIFICATION_LIMITS } from "../contract/verification.mjs";
 
 /** Heading of the section appended to a retried attempt's worker and judge prompt. */
 const PREVIOUS_ATTEMPT_HEADING = "Previous attempt";
@@ -277,16 +279,22 @@ export function renderPreviousAttemptSection(state) {
   }
   const unexpected = state.scopeFindings?.unexpectedPaths ?? [];
   if (unexpected.length) parts.push(`Scope findings (paths outside the declared boundary): ${unexpected.map((path) => bounded(path, 256)).join(", ")}`);
-  const failing = (state.verification?.commands ?? []).filter((command) => !command.passed);
+  const commands = state.verification?.commands ?? [];
+  const failing = commands.filter((command) => !command.passed && !command.skipped);
   if (failing.length) {
     parts.push("Failing verification:");
     for (const command of failing) {
       parts.push(`- ${command.argv.join(" ")}`);
       const last = command.attempts?.at(-1);
-      if (last?.stdout) parts.push(`  stdout tail: ${indent(last.stdout)}`);
-      if (last?.stderr) parts.push(`  stderr tail: ${indent(last.stderr)}`);
+      // A record from before the excerpt existed still carries its tails.
+      const excerpt = command.failureExcerpt ?? commandFailureExcerpt(last);
+      if (excerpt) parts.push(indent(excerpt));
       if (typeof last?.exitCode === "number" && last.exitCode !== 0) parts.push(`  exit code: ${last.exitCode}`);
     }
+  }
+  const skipped = commands.filter((command) => command.skipped);
+  if (skipped.length) {
+    parts.push(`Skipped after an earlier failure (declared over ${VERIFICATION_LIMITS.skipAfterFailureAboveSec}s; they run once the failures above are fixed): ${skipped.map((command) => command.argv.join(" ")).join("; ")}`);
   }
   const answer = mostRecentOperatorAnswer(state);
   if (parts.length === 1 && answer === null) return null;
@@ -329,7 +337,7 @@ function bounded(text, maxBytes) {
   return bytes.length <= maxBytes ? String(text) : `${bytes.subarray(0, maxBytes - 1).toString("utf8")}…`;
 }
 
-/** Collapse a persisted output tail onto one indented line. @param {string} text @returns {string} */
+/** Indent an excerpt under its command, one output line per line. @param {string} text @returns {string} */
 function indent(text) {
-  return bounded(String(text ?? "").replace(/\s+/gu, " ").trim(), 1024);
+  return text.split("\n").map((line) => `  ${line}`).join("\n");
 }
