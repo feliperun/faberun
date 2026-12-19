@@ -130,7 +130,10 @@ test("every worktree of a run gets a copy of the contract's carryFiles, an ignor
   initializeGit(repo);
   mkdirSync(join(repo, ".gate"));
   writeFileSync(join(repo, ".gate", "baseline.json"), "{\"score\": 7}\n");
-  const runDir = mkdtempSync(join(tmpdir(), "worktree-carry-run-"));
+  // Its own parent: attempt worktrees live beside the run directory, and a
+  // run directory straight under tmpdir would share them across test runs.
+  const runDir = join(mkdtempSync(join(tmpdir(), "worktree-carry-run-")), "runs", "carry");
+  mkdirSync(runDir, { recursive: true });
   writeFileSync(join(runDir, "contract.json"), JSON.stringify({ id: "carry", carryFiles: [".gate/baseline.json", ".gate/absent.json"] }));
   const head = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   execFileSync("git", ["-C", repo, "update-ref", candidateRefName("carry"), head]);

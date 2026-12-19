@@ -88,7 +88,7 @@ marked **(ratchet)**.
 | `errorCode` | `applyRoute`, `autoRetryNode` **(ratchet)** | when a route is applied; when a node earns its one automatic retry |
 | `unexpectedPaths` | `checkWorkerScope`, `checkPersistedWorkerScope`, `recordScopeFinding`, `revertAttemptPaths` **(ratchet)** | when a scope check fails, an advisory finding is recorded, or out-of-scope writes are undone |
 | `unexpectedPathCount` | `checkWorkerScope`, `checkPersistedWorkerScope`, `recordScopeFinding`, `revertAttemptPaths` **(ratchet)** | when a scope check fails, an advisory finding is recorded, or out-of-scope writes are undone |
-| `type` | `recordScopeFinding`, `revertAttemptPaths`, `settleAdvisoryReview`, `assertEnvironmentReady`, `renderCampaignHandoffSafely`, `autoRetryNode`, `recordIdentityUnverifiable`, `recordAuxRefusal` **(ratchet)** | each diagnostic sets its own discriminator; there is no single owner today |
+| `type` | `recordScopeFinding`, `revertAttemptPaths`, `settleAdvisoryReview`, `assertEnvironmentReady`, `renderCampaignHandoffSafely`, `autoRetryNode`, `recordIdentityUnverifiable`, `recordAuxRefusal`, `applyRejection` **(ratchet)** | each diagnostic sets its own discriminator; there is no single owner today |
 | `contractId` | `assertEnvironmentReady` | when the environment preflight fails |
 | `ok` | `assertEnvironmentReady` | when the environment preflight fails |
 | `checks` | `assertEnvironmentReady` | when the environment preflight fails |
@@ -112,6 +112,7 @@ document and the schema cannot drift apart.
 | `campaign.closed` | `closeCampaign` | `at`, `type`, `eventId` | when a campaign with a retrospective is closed |
 | `campaign.unparked` | `unparkCampaign` | `at`, `type`, `eventId`, `code`, `runId` | when campaign unpark clears a parked campaign |
 | `run.registered` | `registerRun` | `at`, `type`, `eventId`, `runId` | when a run is linked to the campaign |
+| `run.superseded` | `assertNoOverlappingRun` | `at`, `type`, `eventId`, `runId`, `by` | when `run --supersede` replaces an unfinished run over the same nodes |
 | `session.attached` | `attach`, `attachSessionOnceDaily` **(ratchet)** | `at`, `type`, `eventId`, `sessionId`, `tool`, `transcript`, `transcriptUnavailable`, `format`, `cursor` | explicitly on `campaign attach`; implicitly once a day on sync |
 | `intent` | `note` | `at`, `type`, `eventId`, `sessionId`, `text` | when a note of that kind is recorded |
 | `decision` | `note` | `at`, `type`, `eventId`, `sessionId`, `decisionId`, `text` | when a note of that kind is recorded |
@@ -276,6 +277,7 @@ behavior, and a node that declares must not also move the thing it declares.
     "campaign.closed": { "writers": ["closeCampaign"], "fields": ["at", "type", "eventId"] },
     "campaign.unparked": { "writers": ["unparkCampaign"], "fields": ["at", "type", "eventId", "code", "runId"] },
     "run.registered": { "writers": ["registerRun"], "fields": ["at", "type", "eventId", "runId"] },
+    "run.superseded": { "writers": ["assertNoOverlappingRun"], "fields": ["at", "type", "eventId", "runId", "by"] },
     "session.attached": { "writers": ["attach", "attachSessionOnceDaily"], "fields": ["at", "type", "eventId", "sessionId", "tool", "transcript", "transcriptUnavailable", "format", "cursor"] },
     "intent": { "writers": ["note"], "fields": ["at", "type", "eventId", "sessionId", "text"] },
     "decision": { "writers": ["note"], "fields": ["at", "type", "eventId", "sessionId", "decisionId", "text"] },
@@ -317,7 +319,7 @@ behavior, and a node that declares must not also move the thing it declares.
     "errorCode": { "writers": ["applyRoute", "autoRetryNode"] },
     "unexpectedPaths": { "writers": ["checkWorkerScope", "checkPersistedWorkerScope", "recordScopeFinding", "revertAttemptPaths"] },
     "unexpectedPathCount": { "writers": ["checkWorkerScope", "checkPersistedWorkerScope", "recordScopeFinding", "revertAttemptPaths"] },
-    "type": { "writers": ["assertEnvironmentReady", "autoRetryNode", "recordAuxRefusal", "recordIdentityUnverifiable", "recordScopeFinding", "renderCampaignHandoffSafely", "revertAttemptPaths", "settleAdvisoryReview"] },
+    "type": { "writers": ["applyRejection", "assertEnvironmentReady", "autoRetryNode", "recordAuxRefusal", "recordIdentityUnverifiable", "recordScopeFinding", "renderCampaignHandoffSafely", "revertAttemptPaths", "settleAdvisoryReview"] },
     "contractId": { "writers": ["assertEnvironmentReady"] },
     "ok": { "writers": ["assertEnvironmentReady"] },
     "checks": { "writers": ["assertEnvironmentReady"] },
