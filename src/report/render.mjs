@@ -13,6 +13,7 @@ import { listNodeSnapshots, nodeSnapshotPath } from "../run/node-store.mjs";
 import { readHeartbeat } from "../engine/supervise.mjs";
 import { SETTLED, SUCCESS } from "../engine/prompts.mjs";
 import { packetRepetitionByNode, packetRepetitionNote } from "./packet-repetition.mjs";
+import { advisoryLine } from "./advisory.mjs";
 import { aggregateCostProjection, costProjection, formatCost, formatRole, roleCosts, roleUsage } from "./role-usage.mjs";
 
 // Re-exported so every caller keeps one import site for a run's numbers while
@@ -566,33 +567,6 @@ export function renderFindings(runDir) {
     if (question) sections.push(question);
   }
   return sections.length ? `${sections.join("\n\n")}\n` : "no findings or blocking questions to act on\n";
-}
-
-/**
- * How many judge findings a node carries that did not stop it. Zero for a node
- * the gate rejected — there the findings are the rejection, not an aside.
- *
- * @param {NodeSnapshot} node
- * @returns {number}
- */
-export function advisoryFindingCount(node) {
-  // Only an accepted node has advisories. Measured 2026-12-19: a node retrying
-  // after a red verification printed "running with 1 judge finding below the
-  // gate's threshold (critical)" -- the finding was the failure being retried.
-  if (!SUCCESS.has(node.status)) return 0;
-  return node.gate?.findings?.length ?? 0;
-}
-
-/**
- * The "Needs you" line for an accepted node that carries judge findings. The
- * severity is the highest finding's, not the gate's threshold: the gate let the
- * node through, so whatever the severity, it was not one the gate blocks on.
- *
- * @param {string} id @param {string} status @param {number} count @param {string|undefined} maxSeverity
- * @returns {string}
- */
-export function advisoryLine(id, status, count, maxSeverity) {
-  return `- [~] ${id}: accepted (${status}) with ${count} judge ${count === 1 ? "finding" : "findings"} the gate did not block on (highest severity: ${maxSeverity ?? "unknown"}). Read them with \`faberun findings\`.`;
 }
 
 /**
