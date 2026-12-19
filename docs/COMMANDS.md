@@ -53,7 +53,7 @@ These are the variables `src/` reads that a user, not a test, would set.
 
 ## faberun run
 ```text
-faberun run <contract.json> [--detach] [--base-ref <value>] [--fresh-preflight]
+faberun run <contract.json> [--detach] [--base-ref <value>] [--fresh-preflight] [--supersede <a>...]
 ```
 Validate a contract, refuse a launch when the base it would cut from is dirty,
 then drive the run's DAG. Use it to start a run; `--detach` is the normal shape
@@ -67,6 +67,7 @@ it.
 | `--detach` | none | Spawn the controller detached and return once its bootstrap record exists. | off |
 | `--base-ref` | git ref | Cut every attempt worktree from this ref instead of the checkout's `HEAD`. | current `HEAD` |
 | `--fresh-preflight` | none | Ask every routed runtime the live preflight even when the verdict store under `FABERUN_HOME` (`availability.json`) holds an answer observed inside the freshness window (15 minutes); the fresh answers are recorded for later launches. | off |
+| `--supersede` | run id, repeatable | Replace an unfinished run of the same campaign that works nodes with the same ids. Without it the launch is refused while such a run exists; the replaced run is recorded in the campaign journal and `prune` may reclaim its worktrees. | none |
 Reads `<contract.json>`. Writes the run directory under the project's runs root
 in `$FABERUN_HOME` (`<home>/projects/<project>/runs/<contract.id>/`): the frozen
 contract, run metadata, node snapshots, logs, `status.json`, `STATUS.md`, the
