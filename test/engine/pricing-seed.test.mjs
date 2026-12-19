@@ -20,9 +20,12 @@ test("seedPricing is undefined for an unknown or absent model", () => {
   assert.equal(seedPricing(undefined), undefined);
 });
 
-test("pricingSeedAge reports the freshly vendored seed as current", () => {
-  const age = pricingSeedAge(new Date());
-  assert.ok(age.ageDays >= 0);
+// Pinned to the seed's own date, not the clock: read against today, this test
+// turned every pull request red on the 91st day after a vendor (2026-12-19).
+test("pricingSeedAge keeps a seed current through its 90th day", () => {
+  const { fetchedAt } = pricingSeedAge(new Date());
+  const age = pricingSeedAge(new Date(Date.parse(fetchedAt) + 90 * 86_400_000));
+  assert.equal(age.ageDays, 90);
   assert.equal(age.stale, false);
 });
 
