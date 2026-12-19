@@ -88,6 +88,20 @@ test("seat start creates session", () => {
   assert.match(result.stdout, /tmux attach -t faberun-seat:campaign-a/u);
 });
 
+test("a claude seat starts on the cheap model unless the operator names one, and a harness with no model flag refuses one", () => {
+  const directory = mkdtempSync(join(tmpdir(), "seat-model-"));
+  const env = envWithFakeTmux(directory, { hasSession: false });
+  const cheap = seatCli(["seat", "start", "campaign-a", "--harness", "claude", "--cwd", directory], env);
+  assert.equal(cheap.status, 0, cheap.stderr);
+  assert.match(cheap.stdout, /started with claude on haiku/u);
+  assert.match(readFileSync(join(directory, "tmux.log"), "utf8"), /claude --model haiku/u);
+  const named = seatCli(["seat", "start", "campaign-b", "--harness", "claude", "--model", "sonnet", "--cwd", directory], env);
+  assert.match(named.stdout, /started with claude on sonnet/u);
+  const refused = seatCli(["seat", "start", "campaign-c", "--harness", "agy", "--model", "x", "--cwd", directory], env);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /harness agy takes no model flag faberun knows/u);
+});
+
 test("seat degrades without tmux", () => {
   const directory = mkdtempSync(join(tmpdir(), "seat-no-tmux-"));
   const emptyBin = join(directory, "bin");

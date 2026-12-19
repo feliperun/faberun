@@ -11,7 +11,7 @@
  * touch the controller that drives the run.
  */
 import { join, resolve } from "node:path";
-import { OPERATOR_HARNESSES, canRenderAmbient, detectOperatorHarness, detectOperatorHarnessByCommand, launchArgv } from "./harnesses.mjs";
+import { OPERATOR_HARNESSES, canRenderAmbient, detectOperatorHarness, detectOperatorHarnessByCommand, launchArgv, seatModel } from "./harnesses.mjs";
 import { SEAT_SESSION, createSeatWindow, listSeatWindows, respawnSeatWindow, stopSeatSession, stopSeatWindow, tmuxAvailability } from "./tmux.mjs";
 import { BRIEF_FILE } from "../campaign/layout.mjs";
 import { briefFromState, materializeBrief } from "../campaign/brief.mjs";
@@ -25,11 +25,11 @@ const SEAT_STATUS_SCHEMA_VERSION = 1;
 
 /** @typedef {import("./tmux.mjs").SeatWindow} SeatWindow */
 /** @typedef {{campaign: string, harness: string|null, canRenderAmbient: boolean, command: string|null, index: number|null}} SeatStatusEntry */
-/** @typedef {{ok: boolean, available: boolean, reason: string|null, session: string, campaign: string, harness: string|null, window: string|null, command: string|null, attachCommand: string|null, stderr: string, message: string|null}} SeatStartResult */
-/** @typedef {{ok: boolean, available: boolean, reason: string|null, session: string, campaign: string|null, harness: string|null, window: string|null, command: string|null, brief: string|null, attachCommand: string|null, stderr: string, message: string|null}} SeatSwitchResult */
+/** @typedef {{ok: boolean, available: boolean, reason: string|null, session: string, campaign: string, harness: string|null, model?: string|null, window: string|null, command: string|null, attachCommand: string|null, stderr: string, message: string|null}} SeatStartResult */
+/** @typedef {{ok: boolean, available: boolean, reason: string|null, session: string, campaign: string|null, harness: string|null, model?: string|null, window: string|null, command: string|null, brief: string|null, attachCommand: string|null, stderr: string, message: string|null}} SeatSwitchResult */
 
 /**
- * @param {{campaign: string, harness?: string, cwd?: string}} options
+ * @param {{campaign: string, harness?: string, model?: string, cwd?: string}} options
  * @returns {SeatStartResult}
  */
 export function startSeat(options) {
@@ -40,10 +40,12 @@ export function startSeat(options) {
     const known = Object.keys(OPERATOR_HARNESSES).join(", ");
     return startFailure("unknown_harness", campaign, harness ?? null, `unknown harness ${harness ?? "(none detected)"}; choose one of ${known}`);
   }
+  const chosen = seatModel(harness, options.model);
+  if ("error" in chosen) return startFailure("model_unsupported", campaign, harness, chosen.error);
   const created = createSeatWindow({
     session: SEAT_SESSION,
     window: campaign,
-    argv: /** @type {string[]} */ (launchArgv(harness)),
+    argv: /** @type {string[]} */ (launchArgv(harness, null, chosen.model)),
     harness,
     cwd: resolve(options.cwd ?? "."),
   });
@@ -60,6 +62,7 @@ export function startSeat(options) {
     session: SEAT_SESSION,
     campaign,
     harness,
+    model: chosen.model,
     window: campaign,
     command: created.command,
     attachCommand: attachCommandLine(SEAT_SESSION, campaign, null),
@@ -113,7 +116,7 @@ export function stopSeat(options = {}) {
  * never opened for writing: the brief lives under the campaign directory, and
  * the only process this kills is the pane's.
  *
- * @param {{campaign?: string, harness?: string, cwd?: string}} options
+ * @param {{campaign?: string, harness?: string, model?: string, cwd?: string}} options
  * @returns {SeatSwitchResult}
  */
 export function switchSeat(options) {
@@ -138,7 +141,9 @@ export function switchSeat(options) {
   } catch (error) {
     return switchFailure("brief_failed", campaign, harness, `could not write the operator brief: ${errorMessage(error)}`);
   }
-  const argv = /** @type {string[]} */ (launchArgv(harness, `Read ${briefPath} before continuing this campaign.`));
+  const chosen = seatModel(harness, options.model);
+  if ("error" in chosen) return switchFailure("model_unsupported", campaign, harness, chosen.error);
+  const argv = /** @type {string[]} */ (launchArgv(harness, `Read ${briefPath} before continuing this campaign.`, chosen.model));
   const respawned = respawnSeatWindow({ session: SEAT_SESSION, window: campaign, argv, harness, cwd });
   if (!respawned.ok) {
     const message = respawned.available
@@ -153,6 +158,7 @@ export function switchSeat(options) {
     session: SEAT_SESSION,
     campaign,
     harness,
+    model: chosen.model,
     window: campaign,
     command: respawned.command,
     brief: briefPath,

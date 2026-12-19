@@ -13,13 +13,19 @@
  * variable the harness leaves in the shell it starts, so the registry can name
  * the harness a seat is already inside without probing a process table.
  *
- * @typedef {Readonly<{argv: readonly string[], envMarker: string, canRenderAmbient: boolean}>} OperatorHarness
+ * `modelFlag` is the flag a harness takes a model on, present only where it is
+ * known; `cheapModel` is the model a seat starts on when the operator names
+ * none. Measured 2026-12-19: a seat with no model opened Claude Code on its own
+ * default, the most expensive tier, to supervise runs whose workers were a
+ * budget model. The seat watches and resumes; it does not need that tier.
+ *
+ * @typedef {Readonly<{argv: readonly string[], envMarker: string, canRenderAmbient: boolean, modelFlag?: string, cheapModel?: string}>} OperatorHarness
  */
 
 /** @type {Readonly<Record<string, OperatorHarness>>} */
 export const OPERATOR_HARNESSES = Object.freeze({
-  claude: Object.freeze({ argv: Object.freeze(["claude"]), envMarker: "CLAUDECODE", canRenderAmbient: true }),
-  codex: Object.freeze({ argv: Object.freeze(["codex"]), envMarker: "CODEX_SANDBOX", canRenderAmbient: false }),
+  claude: Object.freeze({ argv: Object.freeze(["claude"]), envMarker: "CLAUDECODE", canRenderAmbient: true, modelFlag: "--model", cheapModel: "haiku" }),
+  codex: Object.freeze({ argv: Object.freeze(["codex"]), envMarker: "CODEX_SANDBOX", canRenderAmbient: false, modelFlag: "--model" }),
   zcode: Object.freeze({ argv: Object.freeze(["zcode"]), envMarker: "ZCODE_MODEL", canRenderAmbient: false }),
   dsh: Object.freeze({ argv: Object.freeze(["dsh"]), envMarker: "DSH_PERMISSION_MODE", canRenderAmbient: false }),
   agy: Object.freeze({ argv: Object.freeze(["agy"]), envMarker: "AGY_MODEL", canRenderAmbient: false }),
@@ -40,14 +46,34 @@ export function canRenderAmbient(name) {
  * brief here so a fresh harness starts by reading what the previous one knew,
  * and the registry stays the one place that knows each harness's base command.
  *
+ * A `model` goes in front of the instruction behind the harness's
+ * `modelFlag`; the caller has already refused a model for a harness without one.
+ *
  * @param {string} name
  * @param {string|null} [instruction]
+ * @param {string|null} [model]
  * @returns {string[]|null}
  */
-export function launchArgv(name, instruction = null) {
+export function launchArgv(name, instruction = null, model = null) {
   const harness = /** @type {OperatorHarness|undefined} */ (OPERATOR_HARNESSES[name]);
   if (!harness) return null;
-  return instruction ? [...harness.argv, instruction] : [...harness.argv];
+  const withModel = model && harness.modelFlag ? [...harness.argv, harness.modelFlag, model] : [...harness.argv];
+  return instruction ? [...withModel, instruction] : withModel;
+}
+
+/**
+ * The model a seat of `name` starts on: the operator's, else the harness's
+ * cheap default, else none (the harness picks). An error message when the
+ * operator named a model the harness has no flag for.
+ *
+ * @param {string} name
+ * @param {string|undefined} requested
+ * @returns {{model: string|null}|{error: string}}
+ */
+export function seatModel(name, requested) {
+  const harness = /** @type {OperatorHarness|undefined} */ (OPERATOR_HARNESSES[name]);
+  if (requested && !harness?.modelFlag) return { error: `harness ${name} takes no model flag faberun knows; start it without --model` };
+  return { model: requested || harness?.cheapModel || null };
 }
 
 /**

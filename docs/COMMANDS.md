@@ -1111,7 +1111,7 @@ node src/cli.mjs seat start feature-42 --cwd /repo --harness claude
 Related: `faberun campaign attach`, `faberun status`.
 ### faberun seat start
 ```text
-faberun seat start <campaign-id> [--cwd <value>] [--harness <value>]
+faberun seat start <campaign-id> [--cwd <value>] [--harness <value>] [--model <value>]
 ```
 Create a tmux window for a campaign and launch the operator harness in it. With
 no `--harness`, the harness is detected from the environment.
@@ -1120,6 +1120,7 @@ no `--harness`, the harness is detected from the environment.
 | --- | --- | --- | --- |
 | `--cwd` | directory | Repository whose project runs are read. | current directory |
 | `--harness` | harness id | `claude`, `codex`, `zcode`, `dsh` or `agy`. | detected |
+| `--model` | model id | Model the harness starts on, passed with its model flag; only `claude` and `codex` take one. | `haiku` for `claude`, the harness default otherwise |
 Creates the tmux window; writes no run state.
 ```bash
 node src/cli.mjs seat start feature-42 --cwd /repo --harness claude
@@ -1175,7 +1176,7 @@ node src/cli.mjs seat stop feature-42
 Related: `faberun seat status`, `faberun seat start`.
 ### faberun seat switch
 ```text
-faberun seat switch <campaign-id> [--cwd <value>] [--harness <value>]
+faberun seat switch <campaign-id> [--cwd <value>] [--harness <value>] [--model <value>]
 ```
 Swap the harness in a campaign's seat window. It materializes the operator brief
 from the campaign's durable facts, respawns the window on the new harness with
@@ -1185,6 +1186,7 @@ that brief as its opening instruction, and touches no run state.
 | --- | --- | --- | --- |
 | `--cwd` | directory | Repository whose project runs are read. | current directory |
 | `--harness` | harness id | The new operator harness. Required. | — |
+| `--model` | model id | Model the harness starts on, passed with its model flag; only `claude` and `codex` take one. | `haiku` for `claude`, the harness default otherwise |
 Reads and writes the campaign directory under the project's runs root (the
 operator brief); never opens a run lock, status or node snapshot for writing.
 ```bash
