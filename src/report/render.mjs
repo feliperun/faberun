@@ -76,14 +76,14 @@ export function renderStatus(runDir) {
   // the gate was right to accept it — but the finding is still something the
   // operator has to have seen. It is named here and nowhere else in this
   // section, so "Nothing needs you right now" cannot be printed over it.
-  const advised = payload.nodes.filter((node) => (node.gate?.findingCount ?? 0) > 0 && node.gateOutcome !== "rejected");
+  const advised = payload.nodes.filter((node) => (node.gate?.findingCount ?? 0) > 0 && node.gateOutcome !== "rejected" && SUCCESS.has(node.status));
   if (!attention.length && !orphans.length && !identityWarnings.length && !advised.length) lines.push("Nothing needs you right now.");
   if (orphans.length) lines.push(`- [>] the run process is gone while ${orphans.join(", ")} still claims to be running. Those nodes are orphans, not live work. Resume the run directory to adopt whatever their workers finished.`);
   for (const warning of identityWarnings) lines.push(`- [~] ${warning}`);
   for (const node of attention) lines.push(`- ${MARK[node.status] ?? "[?]"} ${node.id}: ${node.note ?? node.status}`);
   for (const node of advised) {
     const count = node.gate?.findingCount ?? 0;
-    lines.push(`- [~] ${node.id}: ${node.status} with ${count} judge ${count === 1 ? "finding" : "findings"} below the gate's threshold (${node.gate?.maxSeverity ?? "unknown"}). Read them with \`faberun findings\`.`);
+    lines.push(advisoryLine(node.id, node.status, count, node.gate?.maxSeverity));
   }
   lines.push("", "## Now", "", nowLine(payload, now), "", "## Nodes", "");
 
@@ -498,7 +498,10 @@ export function renderReportJson(runDir) {
       // included.
       sameProviderReview: node.sameProviderReview === true,
       executionPhase: node.phase,
-      runtime: node.runtime ? `${node.runtime.harness}/${node.runtime.model}` : null,
+      // The worker that did the work, like STATUS; `node.runtime` is whatever
+      // was dispatched last, so a judged node was credited to its judge here.
+      runtime: workerRuntimeLabel(node),
+      judgeRuntime: judgeRuntimeLabel(node),
       attempt: node.attempt,
       revisions: node.revisions,
       usage,
@@ -573,8 +576,23 @@ export function renderFindings(runDir) {
  * @returns {number}
  */
 export function advisoryFindingCount(node) {
-  if (node.status === "exhausted" || node.status === "failed") return 0;
+  // Only an accepted node has advisories. Measured 2026-12-19: a node retrying
+  // after a red verification printed "running with 1 judge finding below the
+  // gate's threshold (critical)" -- the finding was the failure being retried.
+  if (!SUCCESS.has(node.status)) return 0;
   return node.gate?.findings?.length ?? 0;
+}
+
+/**
+ * The "Needs you" line for an accepted node that carries judge findings. The
+ * severity is the highest finding's, not the gate's threshold: the gate let the
+ * node through, so whatever the severity, it was not one the gate blocks on.
+ *
+ * @param {string} id @param {string} status @param {number} count @param {string|undefined} maxSeverity
+ * @returns {string}
+ */
+export function advisoryLine(id, status, count, maxSeverity) {
+  return `- [~] ${id}: accepted (${status}) with ${count} judge ${count === 1 ? "finding" : "findings"} the gate did not block on (highest severity: ${maxSeverity ?? "unknown"}). Read them with \`faberun findings\`.`;
 }
 
 /**
