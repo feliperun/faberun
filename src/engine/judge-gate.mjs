@@ -18,6 +18,7 @@ import { sharedVerificationCommands } from "../contract/final-verification.mjs";
 import { killTarget } from "../host/platform.mjs";
 import { shellWords } from "../util.mjs";
 import { emptyTestRun } from "./empty-test-run.mjs";
+import { failedTestNames } from "./progress-retry.mjs";
 
 /** @typedef {import("../contract/definition-of-done.mjs").DefinitionOfDoneItem} DefinitionOfDoneItem */
 /** @typedef {import("../contract/verification.mjs").VerificationCommand} VerificationCommand */
@@ -556,7 +557,14 @@ export function verificationFailureVerdict(contract, state) {
   // of the work and names no test file.
   const failedCommands = (state.verification?.commands ?? []).filter((command) => !command.passed && !command.skipped);
   const evidence = failedCommands.length
-    ? failedCommands.map((command) => `${command.argv.join(" ")}: ${(command.attempts ?? []).map((attempt) => `exit=${attempt.exitCode ?? "-"}${attempt.timedOut ? " timeout" : ""}`).join(", ")}`).join("; ")
+    ? failedCommands.map((command) => {
+      const exits = (command.attempts ?? []).map((attempt) => `exit=${attempt.exitCode ?? "-"}${attempt.timedOut ? " timeout" : ""}`).join(", ");
+      const last = command.attempts?.at(-1);
+      // The failing tests by name: what the retry has to fix, and what
+      // `progress-retry.mjs` compares across attempts.
+      const tests = failedTestNames(`${last?.stdout ?? ""}\n${last?.stderr ?? ""}`);
+      return `${command.argv.join(" ")}: ${exits}${tests.length ? ` · failed tests: ${tests.join(", ")}` : ""}`;
+    }).join("; ")
     : state.verification?.error ?? "verification controller failed to execute a command";
   const declared = declaredWriteCoverage(state);
   const undeclared = namedTestFiles(failedCommands).filter((path) => !declared(path));

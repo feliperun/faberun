@@ -17,7 +17,8 @@ import { retryPrompt } from "./prompts.mjs";
 import { renderPreviousAttemptSection } from "./retry.mjs";
 import { startWorker } from "./dispatch.mjs";
 import { auxSpawnAdmission, recordAuxRefusal } from "./aux-admission.mjs";
-import { ensureTerminalEvent, transition, writeNode } from "./state.mjs";
+import { appendTransitionEvent, ensureTerminalEvent, transition, writeNode } from "./state.mjs";
+import { madeProgress } from "./progress-retry.mjs";
 import { verificationFailureWithScope } from "../contract/scope-findings.mjs";
 import { alreadyNotified, notifyQueueFor } from "./notify-queue.mjs";
 
@@ -53,10 +54,18 @@ import { verifyCandidateWorkspace } from "./verify.mjs";
  * @param {ValidatedContract} contract @param {ValidatedNode} node @param {NodeSnapshot} state @param {string} runDir @param {Map<string, Job>|null} running @param {LockHandle} lock @param {Map<string, NodeSnapshot>} states @param {string} campaignPath @param {JudgeVerdict} verdict @param {{code: string, label: string, phase?: "worker"|"judge", message?: string, forceFresh?: boolean}} options */
 export function applyRejection(contract, node, state, runDir, running, lock, states, campaignPath, verdict, options) {
   const { code, label, phase = "worker", message = verdict.summary, forceFresh = true } = options;
+  const budget = node.gate.maxRevisions ?? 1;
+  // One attempt past the budget, once, when the last attempt fixed every
+  // deterministic failure of the one before it and failed on something else.
+  const progress = code === "verification_failed" && state.revisions === budget && budget > 0 && madeProgress(state.gate, verdict);
   state.gate = verdict;
-  if (state.revisions < (node.gate.maxRevisions ?? 1)) {
+  if (state.revisions < budget || progress) {
     resetPhaseRouting(state);
     state.revisions += 1;
+    if (progress) {
+      appendTransitionEvent(runDir, state, state.status, state.status, { type: "node.progress_retry" }, lock);
+      process.stdout.write(`[${label}] ${node.id} earns one more attempt · the previous failure is fixed, a new one is not\n`);
+    }
     // The fresh-session decision travels with the node, not just this call:
     // the `running === null` branch below hands the retry to the scheduler,
     // whose own `startWorker` call carries no policy and would otherwise
