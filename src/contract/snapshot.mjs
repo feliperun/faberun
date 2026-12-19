@@ -137,7 +137,7 @@ export function validateNodeSnapshot(value, expectedNode = null) {
     "schemaVersion", "contractVersion", "id", "type", "sourceIdentity", "packetHash", "status", "phase",
     "attempt", "revisions", "judgeFailures", "requirementIds", "runtime", "blockedBy", "startedAt", "updatedAt", "result", "gate", "error", "usage",
     "costUsd", "routing", "progress", "worktree", "invocations", "executionOverrides", "verification", "scope",
-    "scopeFindings", "verificationArtifacts", "review", "previousAttempt", "sessionPolicy", "integratedHead", "declaredReadBytes",
+    "scopeFindings", "verificationArtifacts", "revertedPaths", "review", "previousAttempt", "sessionPolicy", "integratedHead", "declaredReadBytes",
     "sameProviderReview",
   ]), "node snapshot");
   validateMetadata(value, "node snapshot");
@@ -199,6 +199,7 @@ export function validateNodeSnapshot(value, expectedNode = null) {
   if (value.scope !== undefined && value.scope !== null) validateScopeSnapshot(value.scope);
   if (value.scopeFindings !== undefined && value.scopeFindings !== null) validateScopeFindings(value.scopeFindings);
   if (value.verificationArtifacts !== undefined) validatePathList(value.verificationArtifacts, "node snapshot.verificationArtifacts");
+  if (value.revertedPaths !== undefined) validatePathList(value.revertedPaths, "node snapshot.revertedPaths");
   // The session policy a rejection decision leaves for the dispatch that will
   // run the retry. It is persisted because the decision can hand the node back
   // to the scheduler, whose own `startWorker` call carries no argument; without

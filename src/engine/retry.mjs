@@ -279,6 +279,8 @@ export function renderPreviousAttemptSection(state) {
   }
   const unexpected = state.scopeFindings?.unexpectedPaths ?? [];
   if (unexpected.length) parts.push(`Scope findings (paths outside the declared boundary): ${unexpected.map((path) => bounded(path, 256)).join(", ")}`);
+  const reverted = state.revertedPaths ?? [];
+  if (reverted.length) parts.push(`Reverted outside this node's write scope: ${reverted.map((path) => bounded(path, 256)).join(", ")}. Writing them again ends the node; if the task needs them, return blocked_context naming them.`);
   const commands = state.verification?.commands ?? [];
   const failing = commands.filter((command) => !command.passed && !command.skipped);
   if (failing.length) {

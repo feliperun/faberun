@@ -128,7 +128,11 @@ test("an unexpected write on green verification is an advisory finding, not a te
   }
 });
 
-test("an incomplete worker that writes outside scope still fails with unexpected_write", async () => {
+test("an incomplete worker's out-of-scope write is undone, and the node settles on how the worker ended", async () => {
+  // Measured 2026-12-17 on a downstream campaign: a worker ran out of
+  // provider credit mid-attempt after writing one file outside its roots, and
+  // the node failed for good on that write instead of waiting for the credit
+  // like every other node of the run.
   const directory = mkdtempSync(join(tmpdir(), "runner-scope-incomplete-"));
   const path = writeContract(directory, fixture({
     id: "scope-incomplete-run",
@@ -137,11 +141,10 @@ test("an incomplete worker that writes outside scope still fails with unexpected
   }));
   const result = await withFakeCodex(directory, "write-unexpected-failed", () => runContract(path));
   const state = nodeState(result);
-  assert.equal(state.status, "failed");
-  assert.equal(state.error?.code, "unexpected_write", "the provider failure must not displace the scope verdict");
-  assert.match(state.error?.message ?? "", /unexpected\.txt/u);
+  assert.notEqual(state.error?.code, "unexpected_write", "an incomplete attempt is settled by how it ended, not by the undone write");
+  assert.deepEqual(state.revertedPaths, ["unexpected.txt"]);
+  assert.equal(existsSync(join(/** @type {string} */ (state.worktree?.path), "unexpected.txt")), false, "the write is gone from the worktree a later attempt seals");
   assert.equal(state.scopeFindings, undefined, "only a completed attempt earns an advisory finding");
-  assert.ok(state.scope?.unexpectedPaths.includes("unexpected.txt"));
 });
 
 test("a scope violation on failed verification keeps the failure and appends the unexpected paths to the message", async () => {
@@ -169,7 +172,7 @@ test("a scope violation on failed verification keeps the failure and appends the
   assert.ok(state.scope?.unexpectedPaths.includes("unexpected.txt"));
 });
 
-test("a done envelope whose worker result is not done still fails with unexpected_write", async () => {
+test("a blocked or unreadable result has its out-of-scope write undone and settles as it would without it", async () => {
   const directory = mkdtempSync(join(tmpdir(), "runner-scope-blocked-result-"));
   const path = writeContract(directory, fixture({
     id: "scope-blocked-result-run",
@@ -178,15 +181,11 @@ test("a done envelope whose worker result is not done still fails with unexpecte
   }));
   const result = await withFakeCodex(directory, "write-unexpected-blocked-context", () => runContract(path));
   const state = nodeState(result);
-  assert.equal(state.status, "failed");
-  assert.equal(state.error?.code, "unexpected_write", "a blocked_context result is not completed work and cannot defer the scope verdict");
-  assert.match(state.error?.message ?? "", /unexpected\.txt/u);
+  assert.equal(state.status, "blocked");
+  assert.equal(state.error?.code, "context_missing", "a blocked_context result still reaches the operator as missing context");
+  assert.deepEqual(state.revertedPaths, ["unexpected.txt"]);
   assert.equal(state.scopeFindings, undefined, "only an accepted worker result earns an advisory finding");
-  assert.ok(state.scope?.unexpectedPaths.includes("unexpected.txt"));
 
-  // An unparseable result behind a done envelope is the same verdict: the
-  // envelope alone never earns the deferred scope decision, so the paths stay
-  // terminal instead of vanishing into an invalid-result repair.
   const invalidDirectory = mkdtempSync(join(tmpdir(), "runner-scope-invalid-result-"));
   const invalidPath = writeContract(invalidDirectory, fixture({
     id: "scope-invalid-result-run",
@@ -195,15 +194,12 @@ test("a done envelope whose worker result is not done still fails with unexpecte
   }));
   const invalid = await withFakeCodex(invalidDirectory, "write-unexpected-invalid-result", () => runContract(invalidPath));
   const invalidState = nodeState(invalid);
-  assert.equal(invalidState.status, "failed");
-  assert.equal(invalidState.error?.code, "unexpected_write");
+  assert.notEqual(invalidState.error?.code, "unexpected_write");
+  assert.deepEqual(invalidState.revertedPaths, ["unexpected.txt"]);
   assert.equal(invalidState.scopeFindings, undefined);
 });
 
-test("a done envelope without the canonical result file keeps the terminal unexpected_write", async () => {
-  // The final message alone is not accepted work: the controller materializes
-  // the canonical file from it only after the scope gate, so an attempt that
-  // also wrote outside its scope never reaches verification or a finding.
+test("a done message without the canonical result file has its out-of-scope write undone before the result is adopted", async () => {
   const directory = mkdtempSync(join(tmpdir(), "runner-scope-message-only-"));
   const path = writeContract(directory, fixture({
     id: "scope-message-only-run",
@@ -212,12 +208,9 @@ test("a done envelope without the canonical result file keeps the terminal unexp
   }));
   const result = await withFakeCodex(directory, "write-unexpected-message-only", () => runContract(path));
   const state = nodeState(result);
-  assert.equal(state.status, "failed");
-  assert.equal(state.error?.code, "unexpected_write", "a done envelope without the canonical file cannot defer the scope verdict");
-  assert.match(state.error?.message ?? "", /unexpected\.txt/u);
-  assert.equal(state.scopeFindings, undefined, "no advisory finding without an accepted worker result");
-  assert.equal(existsSync(join(result.runDir, "results", "build.json")), false, "the envelope result was never materialized");
-  assert.ok(state.scope?.unexpectedPaths.includes("unexpected.txt"));
+  assert.equal(state.status, "done", state.error?.message);
+  assert.deepEqual(state.revertedPaths, ["unexpected.txt"]);
+  assert.throws(() => showRefFile(directory, runRefName("scope-message-only-run"), "unexpected.txt"), "the undone write never reaches the integration ref");
 });
 
 test("a scope violation on a gated red attempt reaches the retry prompt", async () => {
@@ -248,6 +241,29 @@ test("a scope violation on a gated red attempt reaches the retry prompt", async 
   assert.match(retryPrompt, /quality gate rejected/u);
   assert.match(retryPrompt, /unexpected paths changed/u);
   assert.match(retryPrompt, /unexpected-1\.txt/u);
+  assert.match(retryPrompt, /Reverted outside this node's write scope: unexpected-1\.txt/u, "the retry is told the write was undone");
+  assert.equal(existsSync(join(/** @type {string} */ (state.worktree?.path), "unexpected-1.txt")), false, "the retry builds on the attempt without the undone write");
+});
+
+test("a red attempt that rewrites a path undone after the previous one fails without spending another attempt", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "runner-scope-rewrite-"));
+  const path = writeContract(directory, fixture({
+    id: "scope-rewrite-run",
+    pollIntervalMs: 10,
+    nodes: [{
+      id: "build",
+      type: "backend",
+      taskPacket: packet({ verification: [{ argv: [process.execPath, "-e", "process.exit(1)"] }] }),
+      gate: { enabled: false, maxRevisions: 3 },
+    }],
+  }));
+  const result = await withFakeCodex(directory, "write-unexpected", () => runContract(path));
+  const state = nodeState(result);
+  assert.equal(state.status, "failed");
+  assert.equal(state.attempt, 2, "the second write of the same path ends the node");
+  assert.equal(state.error?.code, "unexpected_write");
+  assert.match(state.error?.message ?? "", /unexpected\.txt/u);
+  assert.match(state.error?.message ?? "", /writeFiles|writeRoots/u, "the message names the fix: widen the node's scope");
 });
 
 test("a worker-created symlink cannot authorize its target, but is advisory on green verification", async () => {

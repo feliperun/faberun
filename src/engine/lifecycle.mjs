@@ -54,7 +54,7 @@ import {
   resolveWorkerResult,
   workerResultPath,
 } from "./result-file.mjs";
-import { canReuseResultEvidence, checkResultMaterializationScope, checkWorkerScope, recordScopeFinding, sourceWorkerRuntime } from "./scope.mjs";
+import { canReuseResultEvidence, checkResultMaterializationScope, checkWorkerScope, recordScopeFinding, settleRedAttemptScope, sourceWorkerRuntime } from "./scope.mjs";
 import { startMechanicalGate, startResultMaterialization } from "./dispatch.mjs";
 import { auxJudgeRound } from "./aux-admission.mjs";
 import { raiseNodeAttention, settleDone } from "./settle.mjs";
@@ -587,7 +587,7 @@ export async function finalizeClosedJobs(contract, runDir, states, closed, lock,
       clearTierExhaustion(state);
       await executeControllerVerification(contract, runDir, job.node, state, lock);
       if (!state.verification?.passed) {
-        applyVerificationFailure(contract, job.node, state, runDir, running, lock, states, campaignPath);
+        if (!settleRedAttemptScope(runDir, job.node, job, lock)) applyVerificationFailure(contract, job.node, state, runDir, running, lock, states, campaignPath);
         continue;
       }
       if (job.scopeViolation) recordScopeFinding(runDir, state, lock);
