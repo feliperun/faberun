@@ -466,15 +466,18 @@ faberun prune [--cwd <value>] [--parked] [--json]
 | `--cwd` | directory | Repository whose runs are pruned. | current directory |
 | `--parked` | boolean | Also release a landed run whose nodes are blocked or exhausted. | off |
 | `--json` | boolean | Print the released runs as JSON. | off |
-Release the attempt worktrees of every run that has already landed: no
-controller holds it, every node is terminal, and a local branch that is not a
-faberun attempt branch contains its run ref. Each attempt's HEAD, and its
+Release the attempt worktrees of every finished run. A run is finished when
+no controller holds it, every node has settled, and either a local or
+remote-tracking branch that is not a faberun attempt branch contains its run
+ref, or it will never land in its own name: `run --supersede` replaced it, its
+campaign is closed, or a run the campaign registered after it finished every
+node it left unfinished. The output counts runs by that reason. Each attempt's HEAD, and its
 uncommitted delta when it has one, is kept under
 `refs/faberun-archive/<run>/<attempt>` before the worktree and its branch go,
 exactly as `campaign close` does, so a released attempt can still be
 recovered with `git checkout` or `git stash apply`. A run still running, a run
-with a node that can move, and a run whose work no branch holds yet are left
-alone. `--parked` also releases a landed run parked on a blocked or exhausted
+with a node that can move, and a finished run whose work no branch holds and
+nothing replaced are left alone. `--parked` also releases a landed run parked on a blocked or exhausted
 node, for a run a continuation contract superseded: a resume that re-judges
 an attempt reads its worktree, so only the operator can say it will not come.
 Every `faberun run` does the same as a plain prune before it launches, so a long

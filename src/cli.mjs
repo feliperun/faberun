@@ -635,12 +635,16 @@ function advisoryToken() {
  * @returns {string}
  */
 function prunedLine(pruned) {
-  if (!pruned.length) return "[prune] no finished, integrated run holds a worktree";
+  if (!pruned.length) return "[prune] no finished run holds a worktree";
   const removed = pruned.reduce((sum, run) => sum + run.removed, 0);
   const branches = pruned.reduce((sum, run) => sum + run.branches.length, 0);
+  /** @type {Map<string, number>} */
+  const reasons = new Map();
+  for (const run of pruned) reasons.set(run.reason, (reasons.get(run.reason) ?? 0) + 1);
+  const why = [...reasons].map(([reason, count]) => `${count} ${reason}`).join(", ");
   const line = removed === 0
-    ? "[prune] an earlier prune already released every worktree of an integrated run"
-    : `[prune] released ${removed} worktree${removed === 1 ? "" : "s"} of ${pruned.length} integrated run${pruned.length === 1 ? "" : "s"} · each kept under refs/faberun-archive/`;
+    ? "[prune] an earlier prune already released every worktree of a finished run"
+    : `[prune] released ${removed} worktree${removed === 1 ? "" : "s"} of ${pruned.length} finished run${pruned.length === 1 ? "" : "s"} (${why}) · each kept under refs/faberun-archive/`;
   return branches === 0 ? line : `${line} · deleted ${branches} attempt branch${branches === 1 ? "" : "es"} already held by another ref`;
 }
 

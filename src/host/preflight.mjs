@@ -120,7 +120,7 @@ export function checkDisk(cwd, minFreeBytes) {
     return fail("disk", `free space unavailable: ${error instanceof Error ? error.message : String(error)}`, true);
   }
   const detail = `${formatBytes(free)} free · threshold ${formatBytes(minFreeBytes)}`;
-  return free >= minFreeBytes ? pass("disk", detail) : fail("disk", `${detail} · free at least ${formatBytes(minFreeBytes - free)} more`);
+  return free >= minFreeBytes ? pass("disk", detail) : fail("disk", `${detail} · free at least ${formatBytes(minFreeBytes - free)} more; \`faberun prune\` releases the worktrees of finished runs`);
 }
 
 /**
