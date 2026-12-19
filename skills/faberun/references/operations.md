@@ -50,7 +50,7 @@ unless still inside its deadline, when it is adopted and its result read.
 budget.
 
 `supervise <run-dir> [--detach] [--interval <sec>]` is the watchdog;
-it holds no lock and writes no state. A detached controller outlives its
+it holds no lock and writes no state, and exits `3` when the run needs you. A detached controller outlives its
 launcher, not the session scope (cgroup) holding it: run long work under
 `tmux`, `systemd-run` or the seat.
 

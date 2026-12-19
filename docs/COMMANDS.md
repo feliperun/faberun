@@ -31,6 +31,7 @@ verb or operation whose parser declares it; the same spelling is rejected elsewh
 | `0` | Success. |
 | `1` | A check or command failed; the message is on stderr. |
 | `2` | Usage error: unknown verb or flag, a missing or extra positional, or two mutually exclusive flags. The usage text goes to stderr, with no banner. |
+| `3` | `supervise` stopped because the run needs the operator: every node has stopped and at least one failed, exhausted its attempts or is blocked. The line names each such node. |
 
 ## Environment
 These are the variables `src/` reads that a user, not a test, would set.
@@ -169,17 +170,21 @@ Related: `faberun status`, `faberun resume`, `faberun supervise`.
 
 ## faberun supervise
 ```text
-faberun supervise <run-dir> [--detach] [--interval <value>]
+faberun supervise <run-dir> [--detach] [--interval <value>] [--keep-watching]
 ```
 The watchdog above a run: it holds no lock and writes no state. Every interval
 it launches `resume --detach` while a node is unfinished and no controller is
-live, exits `0` once every node is terminal, and stops after three failed
-launches.
+live, exits `0` once every node succeeded, and stops after three failed
+launches. When every node has stopped and one of them failed, exhausted its
+attempts or is blocked, nothing it waits for can happen, so it exits `3` and
+names those nodes; resume them and supervise again. A node waiting for a
+provider's quota reset is not stopped, and the watchdog keeps waiting for it.
 
 | Flag | Value | Effect | Default |
 | --- | --- | --- | --- |
 | `--detach` | none | Spawn the watchdog detached and print its pid. | off |
 | `--interval` | positive seconds | Seconds between checks. | `30` |
+| `--keep-watching` | none | Keep watching a run that needs the operator and re-send its attention notice on schedule instead of exiting `3`. | off (on under `--detach`) |
 Reads the run's controller lock and node snapshots and starts detached resume
 children; writes nothing itself.
 ```bash

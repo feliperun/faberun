@@ -202,6 +202,8 @@ async function runPlanningStages(options) {
   // in `plansDir`.
   const scratchDir = join(cwd, PLAN_SCRATCH_DIR_NAME, campaignId, phase);
   mkdirSync(scratchDir, { recursive: true });
+  // Measured 2026-12-19: no target repository named it, so every preflight after a plan warned of a dirty path. It ignores itself.
+  writeFileSync(join(cwd, PLAN_SCRATCH_DIR_NAME, ".gitignore"), "*\n");
 
   // A requirement's `measure` command runs here, before any node exists, so
   // the draft stage reads what the planner measured instead of inferring it

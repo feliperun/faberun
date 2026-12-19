@@ -13,6 +13,7 @@ import { listNodeSnapshots, nodeSnapshotPath } from "../run/node-store.mjs";
 import { readHeartbeat } from "../engine/supervise.mjs";
 import { SETTLED, SUCCESS } from "../engine/prompts.mjs";
 import { packetRepetitionByNode, packetRepetitionNote } from "./packet-repetition.mjs";
+import { advisoryLine } from "./advisory.mjs";
 import { aggregateCostProjection, costProjection, formatCost, formatRole, roleCosts, roleUsage } from "./role-usage.mjs";
 
 // Re-exported so every caller keeps one import site for a run's numbers while
@@ -76,14 +77,14 @@ export function renderStatus(runDir) {
   // the gate was right to accept it — but the finding is still something the
   // operator has to have seen. It is named here and nowhere else in this
   // section, so "Nothing needs you right now" cannot be printed over it.
-  const advised = payload.nodes.filter((node) => (node.gate?.findingCount ?? 0) > 0 && node.gateOutcome !== "rejected");
+  const advised = payload.nodes.filter((node) => (node.gate?.findingCount ?? 0) > 0 && node.gateOutcome !== "rejected" && SUCCESS.has(node.status));
   if (!attention.length && !orphans.length && !identityWarnings.length && !advised.length) lines.push("Nothing needs you right now.");
   if (orphans.length) lines.push(`- [>] the run process is gone while ${orphans.join(", ")} still claims to be running. Those nodes are orphans, not live work. Resume the run directory to adopt whatever their workers finished.`);
   for (const warning of identityWarnings) lines.push(`- [~] ${warning}`);
   for (const node of attention) lines.push(`- ${MARK[node.status] ?? "[?]"} ${node.id}: ${node.note ?? node.status}`);
   for (const node of advised) {
     const count = node.gate?.findingCount ?? 0;
-    lines.push(`- [~] ${node.id}: ${node.status} with ${count} judge ${count === 1 ? "finding" : "findings"} below the gate's threshold (${node.gate?.maxSeverity ?? "unknown"}). Read them with \`faberun findings\`.`);
+    lines.push(advisoryLine(node.id, node.status, count, node.gate?.maxSeverity));
   }
   lines.push("", "## Now", "", nowLine(payload, now), "", "## Nodes", "");
 
@@ -498,7 +499,10 @@ export function renderReportJson(runDir) {
       // included.
       sameProviderReview: node.sameProviderReview === true,
       executionPhase: node.phase,
-      runtime: node.runtime ? `${node.runtime.harness}/${node.runtime.model}` : null,
+      // The worker that did the work, like STATUS; `node.runtime` is whatever
+      // was dispatched last, so a judged node was credited to its judge here.
+      runtime: workerRuntimeLabel(node),
+      judgeRuntime: judgeRuntimeLabel(node),
       attempt: node.attempt,
       revisions: node.revisions,
       usage,
@@ -563,18 +567,6 @@ export function renderFindings(runDir) {
     if (question) sections.push(question);
   }
   return sections.length ? `${sections.join("\n\n")}\n` : "no findings or blocking questions to act on\n";
-}
-
-/**
- * How many judge findings a node carries that did not stop it. Zero for a node
- * the gate rejected — there the findings are the rejection, not an aside.
- *
- * @param {NodeSnapshot} node
- * @returns {number}
- */
-export function advisoryFindingCount(node) {
-  if (node.status === "exhausted" || node.status === "failed") return 0;
-  return node.gate?.findings?.length ?? 0;
 }
 
 /**

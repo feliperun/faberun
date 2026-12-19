@@ -98,16 +98,15 @@ exception to closed scope — otherwise it is closed to the listed files. Each
 `verification` entry is `{argv, cwd?, timeoutSec? (default 120, max 1800),
 repeat? (default 1, max 8), env?, requirementId?}` — at most 32 commands
 (shared and final sets included), 64
-argv items, 32 KiB argv bytes per command. `requirementId` names the spec
-requirement this command proves, changing nothing about how it runs: it is
-what lets `contract validate` report two copies of one proof that have stopped
-agreeing. `env` declares variable *names* only; values
+argv items, 32 KiB argv bytes per command. `requirementId` names the requirement the
+command proves, so `contract validate` can report two copies of one proof
+that disagree. `env` declares variable *names* only; values
 never travel in the packet. `prompt`/`promptFile` are
 rejected; a node has `taskPacket` or `taskPacketFile`, never both. Measure a
-candidate command's real duration before naming it in `verification` or a
-worker instruction — `preflight <contract.json> --time-verification` runs each
-declared command once and fails the contract when it cannot fit that timeout.
+command's duration before naming it: `preflight <contract.json>
+--time-verification` runs each once and fails one that cannot fit its timeout.
 After a failure, an attempt skips later commands declared over 300s.
+A `cargo test` or `go test` that ran no test fails, even on exit 0.
 
 An `autonomous` packet declares `writeRoots` instead of `writeFiles`:
 whole-repo read, write bounded to the listed files/directories. An

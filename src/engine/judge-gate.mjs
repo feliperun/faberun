@@ -17,6 +17,7 @@ import { JUDGE_LIMITS } from "../contract/judge-envelope.mjs";
 import { sharedVerificationCommands } from "../contract/final-verification.mjs";
 import { killTarget } from "../host/platform.mjs";
 import { shellWords } from "../util.mjs";
+import { emptyTestRun } from "./empty-test-run.mjs";
 
 /** @typedef {import("../contract/definition-of-done.mjs").DefinitionOfDoneItem} DefinitionOfDoneItem */
 /** @typedef {import("../contract/verification.mjs").VerificationCommand} VerificationCommand */
@@ -295,6 +296,13 @@ async function proveCommand(id, proof, cwd, timeoutMs) {
           pass: false,
           detail: boundedText(`${filterNames(filters)} selected no test: exit 0 over a TAP plan of 1..0, so the proof measured nothing`),
         });
+        return;
+      }
+      const empty = code === 0 && signal === null && stdout.length < MAX_PROOF_OUTPUT_BYTES && stderr.length < MAX_PROOF_OUTPUT_BYTES
+        ? emptyTestRun(ref, `${stdout}\n${stderr}`)
+        : null;
+      if (empty) {
+        finish({ id, kind: "command", ref, pass: false, detail: boundedText(empty) });
         return;
       }
       const detail = signal !== null ? `killed by ${signal}` : `exit ${code ?? "?"}`;

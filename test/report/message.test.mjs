@@ -7,6 +7,8 @@ import { test } from "node:test";
 import { registerRun } from "../../src/campaign/index.mjs";
 import { campaignDir, CAMPAIGN_FILE } from "../../src/campaign/layout.mjs";
 import { PROGRESS_MESSAGE_MAX_BYTES, renderRunProgress } from "../../src/report/message.mjs";
+import { harnessCapabilities } from "../../src/harnesses/index.mjs";
+import { renderReportJson } from "../../src/report/render.mjs";
 import { doneResult, makeRun } from "./run-fixture.mjs";
 
 // runsRoot registers every resolved path under $FABERUN_HOME; these fixtures
@@ -82,6 +84,46 @@ test("a node message names the worker's model and says when no judge ran", () =>
   try {
     const message = renderRunProgress(runDir, { type: "node.terminal", runId: "report-progress", nodeId: "one", status: "done", attempt: 1 });
     assert.match(message, /^✅ one · done in 1m · \$- · gpt-5.6-luna$/mu);
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test("the report credits a judged node to its worker, with the judge beside it", () => {
+  const { runDir } = makeRun([
+    {
+      id: "one",
+      phase: "p",
+      status: "done",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:01:00.000Z",
+      result: doneResult("done"),
+      // What a judge dispatch leaves behind: the last runtime is the judge's.
+      runtime: { id: "agy", harness: "agy", model: "gemini-3.1-pro-high", capabilities: harnessCapabilities({ harness: "agy" }) },
+      invocations: [
+        {
+          id: "inv-worker", pid: 1, processGroupId: null, processStartToken: null, harness: "codex", phase: "worker", planPhase: "p", runtimeFingerprint: "codex/gpt-5.6-luna",
+          runId: "report-progress", campaignId: "test-campaign", nodeId: "one", model: "gpt-5.6-luna", reasoning: null,
+          sandbox: null, startedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:01:00.000Z", deadlineAt: "2026-01-01T00:10:00.000Z",
+          closedAt: "2026-01-01T00:01:00.000Z", signal: null, role: "worker", continuationMode: "fresh", status: "closed",
+          promptPath: "prompt.txt", stdoutPath: "stdout.txt", stderrPath: "stderr.txt", executable: "codex", exitCode: 0,
+          usage: { inputTokens: 500, outputTokens: 100, cacheReadInputTokens: 0 }, costUsd: 0.01, continuationId: null,
+        },
+        {
+          id: "inv-judge", pid: 2, processGroupId: null, processStartToken: null, harness: "agy", phase: "judge", planPhase: "p", runtimeFingerprint: "agy/gemini-3.1-pro-high",
+          runId: "report-progress", campaignId: "test-campaign", nodeId: "one", model: "gemini-3.1-pro-high", reasoning: null,
+          sandbox: null, startedAt: "2026-01-01T00:01:00.000Z", updatedAt: "2026-01-01T00:01:30.000Z", deadlineAt: "2026-01-01T00:10:00.000Z",
+          closedAt: "2026-01-01T00:01:30.000Z", signal: null, role: "judge", continuationMode: "fresh", status: "closed",
+          promptPath: "prompt.txt", stdoutPath: "stdout.txt", stderrPath: "stderr.txt", executable: "agy", exitCode: 0,
+          usage: { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0 }, costUsd: null, continuationId: null,
+        },
+      ],
+    },
+  ]);
+  try {
+    const node = JSON.parse(renderReportJson(runDir)).nodes[0];
+    assert.equal(node.runtime, "codex/gpt-5.6-luna");
+    assert.equal(node.judgeRuntime, "agy/gemini-3.1-pro-high");
   } finally {
     rmSync(runDir, { recursive: true, force: true });
   }

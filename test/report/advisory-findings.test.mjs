@@ -53,8 +53,20 @@ test("a run with no findings at all still says there is nothing to act on", () =
 test("STATUS names the advisory instead of reporting that nothing needs anyone", () => {
   const status = renderStatus(advisoryRun());
   assert.doesNotMatch(status, /Nothing needs you right now\./u);
-  assert.match(status, /- \[~\] synthesis: done with 1 judge finding below the gate's threshold \(minor\)\./u);
+  assert.match(status, /- \[~\] synthesis: accepted \(done\) with 1 judge finding the gate did not block on \(highest severity: minor\)\./u);
   assert.match(status, /faberun findings/u);
+});
+
+test("a node still retrying after a failed attempt is not listed as an advisory", () => {
+  const { runDir } = makeRun([{
+    id: "retrying",
+    phase: "p",
+    status: "running",
+    startedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:05:00.000Z",
+    gate: { verdict: "fail", maxSeverity: "critical", summary: "verification failed", findings: [{ severity: "critical", description: "a verification command failed", evidence: "exit 1" }] },
+  }]);
+  assert.doesNotMatch(renderStatus(runDir), /judge finding/u);
 });
 
 test("the GATE cell distinguishes a clean pass from a pass that carried findings", () => {
