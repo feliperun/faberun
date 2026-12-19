@@ -177,8 +177,12 @@ verification alone; `blocking` re-dispatches within `maxRevisions` when findings
 reach `failOn`. The revision budget is the node's, gate or not: a red
 deterministic verification re-dispatches a fresh attempt within `maxRevisions`
 under `gate: false` too (`{ enabled: false, maxRevisions: 0 }` makes the first
-red verification final), because the gate governs review and the budget governs
-retry (measured 2026-09-20: a node without a gate died on one flaky test while
+red verification final). When the last budgeted attempt fixed every test the
+attempt before it failed and failed a different one, the node earns one more
+attempt, once, recorded as `node.progress_retry` (measured 2026-12-19: a node
+that fixed one failing test per attempt exhausted its budget, and a manual
+resume fixed the last one). The budget applies without a gate because the gate
+governs review and the budget governs retry (measured 2026-09-20: a node without a gate died on one flaky test while
 its judged twin got its retry). The invariant: the revision budget counts
 rejections, not worker starts, so a resume or a crash-restart never consumes
 one; validation

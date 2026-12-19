@@ -62,10 +62,11 @@ At the contract level, `sharedVerification` is the same command schema as
 `finalVerification`, appended to every node's attempt and integration-candidate
 verification after the packet's own commands and before `finalVerification`,
 which only the phase-terminal node carries. Declare it for the fast repository
-ratchets (source shape, field ownership, brand, docs diet): a node whose write
+ratchets: a node whose write
 set breaks a rule then fails on its own attempt instead of on the
 phase-terminal node's full suite. Both sets count in the node budget and in
-`preflight --time-verification`.
+`preflight --time-verification`. `carryFiles` (up to 32 relative paths) copies
+ignored files a verification reads, such as a `.env`, into every worktree.
 
 ## Task packets
 
@@ -294,17 +295,15 @@ failure has no reset; a quota response keeps its reset, including Z.ai code
 failed terminal dependency makes it `blocked`. Terminal states: `done`,
 `no-op`, `blocked`, `failed`, `exhausted`, `stalled`, `canceled` — every node
 ends in exactly one. `stallTimeoutSec` bounds silence on stdout/stderr, but
-only for a harness declaring `streamsOutput` (true for `codex`, `claude`,
-`agy`, `dsh`; false for `zcode`, which dumps its turn at exit);
+only for a harness declaring `streamsOutput` (all but `zcode`, which dumps its turn at exit);
 others fall back to `timeoutSec` alone.
 `timeoutSec` (default 2400s) caps one invocation and may be overridden per
 node; a node is bounded by `(1 + maxRevisions) × 2 × timeoutSec`. Both clocks
 are monotonic and pause with host suspend.
 `maxTurns` (default 150) bounds something else: the *provider requests* one
 attempt may make, overridable per node. Reaching it ends the attempt with
-`errorCode: turn_limit`, sealed then retried once, the spend already spent. It
-bites the nodes that read much and write little — review, synthesis — so raise
-it there; raising `timeoutSec` does not help. The controller says so once at
+`errorCode: turn_limit`, sealed then retried once. Raise it
+for nodes that read much and write little; `timeoutSec` does not help. The controller says so once at
 80%, and `usage.jsonl` records each invocation's `session.requests`.
 `maxParallel` above 1 dispatches
 every dependency-ready node concurrently, each into its own attempt
@@ -316,7 +315,8 @@ offered to a second node, so one session runs one turn.
 
 `gate: false` skips review; the node keeps `maxRevisions` (default 1) fresh
 attempts after a red verification, and `{ enabled: false, maxRevisions: 0 }`
-makes the first red one final. A gate object accepts `runtime` (the judge),
+makes the first red one final. A last attempt that fixed the previous failure
+and failed another earns one more, once. A gate object accepts `runtime` (the judge),
 `review` (`none`/`advisory`/`blocking`, default `advisory`), `failOn`
 (default `["critical"]`) and `maxRevisions`. `advisory` records the verdict
 and still settles `done` on deterministic verification alone, never

@@ -222,7 +222,7 @@ export function createAttemptWorktree({ repo, runDir, runId, nodeId, attempt, ba
   } else {
     runGit(["-C", repo, "worktree", "add", path, "-b", branch, base ?? runRefName(runId)]);
   }
-  prepareWorktreeEnvironment(repo, path);
+  prepareWorktreeEnvironment(repo, path, runDir);
   carryDeclaredReads(repo, path, declaredReads ?? []);
   return { status: "ready", path, branch, commit: gitHead(path), baseSha: base ?? runRefSha };
 }
@@ -241,14 +241,37 @@ export function createAttemptWorktree({ repo, runDir, runId, nodeId, attempt, ba
  * into a failed one, and the failure names the node rather than the missing
  * install.
  *
- * @param {string} repo @param {string} path @returns {void}
+ * The run contract's `carryFiles` come along for the same reason: files git
+ * ignores that a verification command reads. Measured 2026-12-19: a
+ * structural gate's baseline lived in an ignored file, so no worktree had it,
+ * the contract could only run the gate's absolute check, and a regression the
+ * baseline comparison would have caught reached the end of the run.
+ *
+ * @param {string} repo @param {string} path @param {string} runDir @returns {void}
  */
-function prepareWorktreeEnvironment(repo, path) {
+function prepareWorktreeEnvironment(repo, path, runDir) {
+  carryDeclaredReads(repo, path, runCarryFiles(runDir));
   const source = join(repo, "node_modules");
   if (!existsSync(source)) return;
   const target = join(path, "node_modules");
   if (existsSync(target) || isSymlink(target)) return;
   symlinkSync(source, target);
+}
+
+/**
+ * The frozen run contract's `carryFiles`, validated at launch; none when the
+ * contract is unreadable or declares none.
+ *
+ * @param {string} runDir @returns {string[]}
+ */
+function runCarryFiles(runDir) {
+  try {
+    const carry = JSON.parse(readFileSync(join(runDir, "contract.json"), "utf8")).carryFiles;
+    return Array.isArray(carry) ? carry.filter((entry) => typeof entry === "string") : [];
+  } catch {
+    // No frozen contract yet (a test harness worktree): nothing to carry.
+    return [];
+  }
 }
 
 /** @param {string} path @returns {boolean} */
@@ -457,7 +480,7 @@ export function createCandidateWorktree({ repo, runDir, runId, ref = candidateRe
   const path = candidateWorktreePath(runDir, runId);
   mkdirSync(dirname(path), { recursive: true });
   runGit(["-C", repo, "worktree", "add", "--detach", path, ref]);
-  prepareWorktreeEnvironment(repo, path);
+  prepareWorktreeEnvironment(repo, path, runDir);
   return path;
 }
 

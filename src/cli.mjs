@@ -32,7 +32,7 @@ import {
   acquire as acquireLock,
   validBootstrapNonce,
 } from "./run/lock.mjs";
-import { renderRunHandoff } from "./campaign/index.mjs";
+import { renderRunHandoff, resolveCampaign } from "./campaign/index.mjs";
 import { validateContractForLaunch } from "./campaign/chain.mjs";
 import { campaignCli } from "./cli/campaign.mjs";
 import { seatCli } from "./cli/seat.mjs";
@@ -55,6 +55,7 @@ import { setLaunchBaseRef, setFreshPreflight } from "./engine/run-identity.mjs";
 import { assertLaunchBaseClean } from "./repo/source-identity.mjs";
 import { detachSelf, waitForBootstrap, writeBootstrapFailure } from "./cli/launch.mjs";
 import { DEFAULT_SUPERVISE_INTERVAL_SEC, superviseRun } from "./engine/supervise.mjs";
+import { assertNoOverlappingRun } from "./campaign/overlap.mjs";
 import { preflightContract, reusedDoneWarnings } from "./engine/live-preflight.mjs";
 
 /** @typedef {import("./contract/index.mjs").ValidatedContract} ValidatedContract */
@@ -101,7 +102,7 @@ export function hasDetachedBootstrapNonce() {
 
 /** @type {Record<string, import("node:util").ParseArgsOptionsConfig>} */
 export const COMMAND_OPTIONS = {
-  run: { detach: { type: "boolean" }, "base-ref": { type: "string" }, "fresh-preflight": { type: "boolean" } },
+  run: { detach: { type: "boolean" }, "base-ref": { type: "string" }, "fresh-preflight": { type: "boolean" }, supersede: { type: "string", multiple: true } },
   resume: { detach: { type: "boolean" }, node: { type: "string" }, reconcile: { type: "string" }, answer: { type: "string" }, reauthor: { type: "string" }, "approve-below": { type: "string" }, "fresh-preflight": { type: "boolean" } },
   supervise: { detach: { type: "boolean" }, interval: { type: "string" }, "keep-watching": { type: "boolean" } },
   cancel: {},
@@ -431,6 +432,11 @@ async function main(argv) {
     const contractFromCwd = relative(contract.cwd, absolute);
     const contractIgnore = contractFromCwd && !contractFromCwd.startsWith("..") && !isAbsolute(contractFromCwd) ? [contractFromCwd] : [];
     assertLaunchBaseClean(contract.cwd, baseRef, { ignorePaths: contractIgnore });
+    if (!hasDetachedBootstrapNonce()) {
+      const runsDir = runsRoot(contract.cwd);
+      const supersede = Array.isArray(values.supersede) ? values.supersede.map(String) : [];
+      assertNoOverlappingRun(runsDir, resolveCampaign(runsDir, contract.campaignId), contract.id, contract.nodes.map((node) => node.id), supersede);
+    }
     // Every launch releases the worktrees of runs that have already landed,
     // so a long campaign does not carry them until `campaign close`.
     if (!hasDetachedBootstrapNonce()) {
@@ -629,12 +635,16 @@ function advisoryToken() {
  * @returns {string}
  */
 function prunedLine(pruned) {
-  if (!pruned.length) return "[prune] no finished, integrated run holds a worktree";
+  if (!pruned.length) return "[prune] no finished run holds a worktree";
   const removed = pruned.reduce((sum, run) => sum + run.removed, 0);
   const branches = pruned.reduce((sum, run) => sum + run.branches.length, 0);
+  /** @type {Map<string, number>} */
+  const reasons = new Map();
+  for (const run of pruned) reasons.set(run.reason, (reasons.get(run.reason) ?? 0) + 1);
+  const why = [...reasons].map(([reason, count]) => `${count} ${reason}`).join(", ");
   const line = removed === 0
-    ? "[prune] an earlier prune already released every worktree of an integrated run"
-    : `[prune] released ${removed} worktree${removed === 1 ? "" : "s"} of ${pruned.length} integrated run${pruned.length === 1 ? "" : "s"} · each kept under refs/faberun-archive/`;
+    ? "[prune] an earlier prune already released every worktree of a finished run"
+    : `[prune] released ${removed} worktree${removed === 1 ? "" : "s"} of ${pruned.length} finished run${pruned.length === 1 ? "" : "s"} (${why}) · each kept under refs/faberun-archive/`;
   return branches === 0 ? line : `${line} · deleted ${branches} attempt branch${branches === 1 ? "" : "es"} already held by another ref`;
 }
 

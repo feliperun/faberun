@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { pruneIntegratedRunWorktrees } from "../../src/repo/worktree-prune.mjs";
 import { runRefName } from "../../src/repo/worktree.mjs";
 import { initializeGit } from "../helpers.mjs";
+import { initializeCampaign, registerRun } from "../../src/campaign/index.mjs";
+import { appendJournal } from "../../src/campaign/journal.mjs";
 
 /** @param {string} repo @param {string[]} args @returns {string} */
 function gitOut(repo, args) {
@@ -105,4 +107,31 @@ test("prune sweeps the attempt branches a released run left behind, and never on
   assert.equal(refExists(repo, "refs/heads/faberun/landed/build/2"), false, "an attempt branch another ref holds goes with its worktree");
   assert.equal(refExists(repo, "refs/heads/faberun/landed/build/3"), true, "an attempt branch nothing else holds is the only copy of that work");
   assert.deepEqual(pruneIntegratedRunWorktrees(repo, runsDir), [], "a second prune finds nothing left to sweep");
+});
+
+test("prune releases a settled run that will never land in its own name: superseded, or redone by a later run", () => {
+  const repo = mkdtempSync(join(tmpdir(), "worktree-prune-abandoned-"));
+  writeFileSync(join(repo, "README.md"), "base\n");
+  initializeGit(repo);
+  const runsDir = mkdtempSync(join(tmpdir(), "worktree-prune-abandoned-runs-"));
+  const created = initializeCampaign(runsDir, { campaignId: "port", goal: "Port the store" });
+  /** @param {string} runId @param {string} status */
+  const seed = (runId, status) => {
+    const attempt = seedRun(repo, runsDir, runId, { status, runRef: null });
+    writeFileSync(join(runsDir, runId, "contract.json"), JSON.stringify({ id: runId, campaignId: "port" }));
+    registerRun(created.path, runId);
+    return attempt;
+  };
+  const redone = seed("first", "exhausted");
+  const replaced = seed("second", "blocked");
+  const finisher = seed("third", "done");
+  appendJournal(created.path, { type: "run.superseded", at: new Date().toISOString(), eventId: "s1", runId: "second", by: "third" });
+
+  const pruned = pruneIntegratedRunWorktrees(repo, runsDir);
+
+  assert.deepEqual(pruned.map((run) => [run.runId, run.reason]).sort(), [["first", "redone by a later run"], ["second", "superseded"]]);
+  assert.equal(existsSync(redone), false);
+  assert.equal(existsSync(replaced), false);
+  assert.equal(existsSync(finisher), true, "a finished run whose work is on no branch is still the only copy, so it stays");
+  assert.ok(refExists(repo, "refs/faberun-archive/first/build.1"), "a released attempt is archived before its worktree goes");
 });

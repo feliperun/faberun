@@ -53,7 +53,7 @@ These are the variables `src/` reads that a user, not a test, would set.
 
 ## faberun run
 ```text
-faberun run <contract.json> [--detach] [--base-ref <value>] [--fresh-preflight]
+faberun run <contract.json> [--detach] [--base-ref <value>] [--fresh-preflight] [--supersede <a>...]
 ```
 Validate a contract, refuse a launch when the base it would cut from is dirty,
 then drive the run's DAG. Use it to start a run; `--detach` is the normal shape
@@ -67,6 +67,7 @@ it.
 | `--detach` | none | Spawn the controller detached and return once its bootstrap record exists. | off |
 | `--base-ref` | git ref | Cut every attempt worktree from this ref instead of the checkout's `HEAD`. | current `HEAD` |
 | `--fresh-preflight` | none | Ask every routed runtime the live preflight even when the verdict store under `FABERUN_HOME` (`availability.json`) holds an answer observed inside the freshness window (15 minutes); the fresh answers are recorded for later launches. | off |
+| `--supersede` | run id, repeatable | Replace an unfinished run of the same campaign that works nodes with the same ids. Without it the launch is refused while such a run exists; the replaced run is recorded in the campaign journal and `prune` may reclaim its worktrees. | none |
 Reads `<contract.json>`. Writes the run directory under the project's runs root
 in `$FABERUN_HOME` (`<home>/projects/<project>/runs/<contract.id>/`): the frozen
 contract, run metadata, node snapshots, logs, `status.json`, `STATUS.md`, the
@@ -465,15 +466,18 @@ faberun prune [--cwd <value>] [--parked] [--json]
 | `--cwd` | directory | Repository whose runs are pruned. | current directory |
 | `--parked` | boolean | Also release a landed run whose nodes are blocked or exhausted. | off |
 | `--json` | boolean | Print the released runs as JSON. | off |
-Release the attempt worktrees of every run that has already landed: no
-controller holds it, every node is terminal, and a local branch that is not a
-faberun attempt branch contains its run ref. Each attempt's HEAD, and its
+Release the attempt worktrees of every finished run. A run is finished when
+no controller holds it, every node has settled, and either a local or
+remote-tracking branch that is not a faberun attempt branch contains its run
+ref, or it will never land in its own name: `run --supersede` replaced it, its
+campaign is closed, or a run the campaign registered after it finished every
+node it left unfinished. The output counts runs by that reason. Each attempt's HEAD, and its
 uncommitted delta when it has one, is kept under
 `refs/faberun-archive/<run>/<attempt>` before the worktree and its branch go,
 exactly as `campaign close` does, so a released attempt can still be
 recovered with `git checkout` or `git stash apply`. A run still running, a run
-with a node that can move, and a run whose work no branch holds yet are left
-alone. `--parked` also releases a landed run parked on a blocked or exhausted
+with a node that can move, and a finished run whose work no branch holds and
+nothing replaced are left alone. `--parked` also releases a landed run parked on a blocked or exhausted
 node, for a run a continuation contract superseded: a resume that re-judges
 an attempt reads its worktree, so only the operator can say it will not come.
 Every `faberun run` does the same as a plain prune before it launches, so a long
@@ -1107,7 +1111,7 @@ node src/cli.mjs seat start feature-42 --cwd /repo --harness claude
 Related: `faberun campaign attach`, `faberun status`.
 ### faberun seat start
 ```text
-faberun seat start <campaign-id> [--cwd <value>] [--harness <value>]
+faberun seat start <campaign-id> [--cwd <value>] [--harness <value>] [--model <value>]
 ```
 Create a tmux window for a campaign and launch the operator harness in it. With
 no `--harness`, the harness is detected from the environment.
@@ -1116,6 +1120,7 @@ no `--harness`, the harness is detected from the environment.
 | --- | --- | --- | --- |
 | `--cwd` | directory | Repository whose project runs are read. | current directory |
 | `--harness` | harness id | `claude`, `codex`, `zcode`, `dsh` or `agy`. | detected |
+| `--model` | model id | Model the harness starts on, passed with its model flag; only `claude` and `codex` take one. | `haiku` for `claude`, the harness default otherwise |
 Creates the tmux window; writes no run state.
 ```bash
 node src/cli.mjs seat start feature-42 --cwd /repo --harness claude
@@ -1171,7 +1176,7 @@ node src/cli.mjs seat stop feature-42
 Related: `faberun seat status`, `faberun seat start`.
 ### faberun seat switch
 ```text
-faberun seat switch <campaign-id> [--cwd <value>] [--harness <value>]
+faberun seat switch <campaign-id> [--cwd <value>] [--harness <value>] [--model <value>]
 ```
 Swap the harness in a campaign's seat window. It materializes the operator brief
 from the campaign's durable facts, respawns the window on the new harness with
@@ -1181,6 +1186,7 @@ that brief as its opening instruction, and touches no run state.
 | --- | --- | --- | --- |
 | `--cwd` | directory | Repository whose project runs are read. | current directory |
 | `--harness` | harness id | The new operator harness. Required. | — |
+| `--model` | model id | Model the harness starts on, passed with its model flag; only `claude` and `codex` take one. | `haiku` for `claude`, the harness default otherwise |
 Reads and writes the campaign directory under the project's runs root (the
 operator brief); never opens a run lock, status or node snapshot for writing.
 ```bash

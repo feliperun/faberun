@@ -183,6 +183,27 @@ test("approval policy", async () => {
   assert.equal(planUnderHigh.approved, true);
 });
 
+test("a plan that freezes with a major finding open is never auto-approved, and the question names the finding", async () => {
+  const major = [{ id: "F3", severity: "major", nodeId: "build", text: "the migration reads no table definition" }];
+  const { cwd, campaignId, runtimes, runtimeDefaults, reviewers } = setup("approval-major", { reviews: Array(10).fill(major) });
+  const result = await runPlanningPipeline({
+    specPath: join(cwd, "docs/spec.md"),
+    campaignId,
+    phase: "build",
+    cwd,
+    runtimes,
+    runtimeDefaults,
+    reviewers,
+    approveBelow: "high",
+    launch,
+    wait,
+  });
+  assert.equal(result.status, "frozen");
+  assert.equal(result.approved, false, "even --approve-below high leaves a major finding to the operator");
+  const question = readJournal(campaignTree(cwd, campaignId)).find((entry) => entry.type === "open-question" && entry.questionId === "plan-build-approval");
+  assert.match(String(question?.text), /froze with 1 major review finding\(s\) open: F3 \(build\)/u);
+});
+
 test("--runtimes loads a catalogue file, which drives the pipeline end to end", async () => {
   const { cwd, campaignId, runtimes, runtimeDefaults, reviewers } = setup("catalogue-demo");
   const runtimesPath = join(cwd, "runtimes.json");

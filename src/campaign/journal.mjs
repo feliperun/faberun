@@ -24,6 +24,7 @@ const JOURNAL_TYPES = new Set([
   "campaign.closed",
   "campaign.unparked",
   "run.registered",
+  "run.superseded",
   "session.attached",
   "intent",
   "decision",
@@ -55,6 +56,7 @@ const ENTRY_SHAPES = {
   "campaign.closed": ["at", "type", "eventId"],
   "campaign.unparked": ["at", "type", "eventId", "code", "runId"],
   "run.registered": ["at", "type", "eventId", "runId"],
+  "run.superseded": ["at", "type", "eventId", "runId", "by"],
   "session.attached": ["at", "type", "eventId", "sessionId", "tool", "transcript", "transcriptUnavailable", "format", "cursor"],
   intent: ["at", "type", "eventId", "sessionId", "text"],
   decision: ["at", "type", "eventId", "sessionId", "decisionId", "text"],
@@ -288,6 +290,11 @@ export function validateJournalEntry(entry) {
   if (type === "session.attached") return validateSessionEntry(record);
   if (type === "run.registered") {
     requireText(record.runId, "entry.runId");
+    return;
+  }
+  if (type === "run.superseded") {
+    requireText(record.runId, "entry.runId");
+    requireText(record.by, "entry.by");
     return;
   }
   if (type === "campaign.initialized" || type === "campaign.closed") return;

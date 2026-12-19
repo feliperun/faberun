@@ -9,7 +9,8 @@ The target repo must ignore `.runs/`.
 
 **Resume, do not restart.** A node marked `running` with no runner process is
 an orphan. `resume --detach <run-dir>` re-judges finished work instead of
-re-implementing it; take a new run id only when routing or the graph changes.
+re-implementing it; take a new run id only when routing or the graph changes,
+and pass `--supersede <old-run-id>`: `run` refuses to repeat unfinished nodes.
 
 Never overwrite an existing run directory; choose a new run id. One controller
 lock per run directory. Treat `STATUS.md` and node JSON as state; logs are

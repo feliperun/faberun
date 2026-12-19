@@ -8,16 +8,16 @@
 import { parseArgs as parseFlags } from "node:util";
 import { attachSeat, seatStatus, startSeat, stopSeat, switchSeat } from "../seat/index.mjs";
 
-/** @typedef {{cwd?: string, harness?: string, ssh?: string, json?: boolean}} SeatValues */
+/** @typedef {{cwd?: string, harness?: string, model?: string, ssh?: string, json?: boolean}} SeatValues */
 
 /** Flags are scoped to the operations that declare them; all other flags are rejected. */
 /** @type {Record<string, import("node:util").ParseArgsOptionsConfig>} */
 const OPERATION_OPTIONS = {
-  start: { cwd: { type: "string" }, harness: { type: "string" } },
+  start: { cwd: { type: "string" }, harness: { type: "string" }, model: { type: "string" } },
   attach: { cwd: { type: "string" }, ssh: { type: "string" } },
   status: { cwd: { type: "string" }, json: { type: "boolean" } },
   stop: { cwd: { type: "string" } },
-  switch: { cwd: { type: "string" }, harness: { type: "string" } },
+  switch: { cwd: { type: "string" }, harness: { type: "string" }, model: { type: "string" } },
 };
 
 /**
@@ -59,13 +59,13 @@ export function seatCli(args) {
  * @param {SeatValues} values
  */
 function reportStart(campaign, values) {
-  const result = startSeat({ campaign, harness: values.harness, cwd: values.cwd });
+  const result = startSeat({ campaign, harness: values.harness, model: values.model, cwd: values.cwd });
   if (!result.ok) {
     process.stderr.write(`[seat] ${result.message ?? result.reason}\n`);
     process.exitCode = 1;
     return;
   }
-  process.stdout.write(`[seat] ${campaign} started with ${result.harness} · ${result.session}:${campaign}\n`);
+  process.stdout.write(`[seat] ${campaign} started with ${result.harness}${result.model ? ` on ${result.model}` : ""} · ${result.session}:${campaign}\n`);
   process.stdout.write(`${result.attachCommand}\n`);
 }
 
@@ -123,13 +123,13 @@ function reportStop(campaign) {
  * @param {SeatValues} values
  */
 function reportSwitch(campaign, values) {
-  const result = switchSeat({ campaign, harness: values.harness, cwd: values.cwd });
+  const result = switchSeat({ campaign, harness: values.harness, model: values.model, cwd: values.cwd });
   if (!result.ok) {
     process.stderr.write(`[seat] ${result.message ?? result.reason}\n`);
     process.exitCode = 1;
     return;
   }
-  process.stdout.write(`[seat] ${result.campaign} switched to ${result.harness} · ${result.session}:${result.window}\n`);
+  process.stdout.write(`[seat] ${result.campaign} switched to ${result.harness}${result.model ? ` on ${result.model}` : ""} · ${result.session}:${result.window}\n`);
   process.stdout.write(`${result.attachCommand}\n`);
 }
 

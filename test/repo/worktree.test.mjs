@@ -2,12 +2,13 @@ import "../scoped-home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { candidateRefName, createPreservedRef, preservedRefName, releaseRunWorktrees, runRefName, sealAttempt } from "../../src/repo/worktree.mjs";
-import { initializeGit } from "../helpers.mjs";
+import { candidateRefName, createAttemptWorktree, createCandidateWorktree, createPreservedRef, preservedRefName, releaseRunWorktrees, runRefName, sealAttempt } from "../../src/repo/worktree.mjs";
+import { fixture, initializeGit, writeContract } from "../helpers.mjs";
+import { validateContract } from "../../src/contract/index.mjs";
 import { RUNS_DIR_NAME } from "../../src/run/paths.mjs";
 
 /**
@@ -120,4 +121,39 @@ test("a finished run's worktrees are released, and each one's HEAD and delta are
   const kept = execFileSync("git", ["-C", repo, "show", `refs/faberun-archive/${runId}/build.1:README.md`], { encoding: "utf8" });
   assert.equal(kept, "work nobody sealed\n", "the uncommitted delta survives in the archive ref");
   assert.deepEqual(releaseRunWorktrees(repo, runDir, runId), { removed: 0, archived: [] }, "a second release is a no-op");
+});
+
+test("every worktree of a run gets a copy of the contract's carryFiles, an ignored file git would leave out", () => {
+  const repo = mkdtempSync(join(tmpdir(), "worktree-carry-"));
+  writeFileSync(join(repo, ".gitignore"), ".gate/\n");
+  writeFileSync(join(repo, "README.md"), "base\n");
+  initializeGit(repo);
+  mkdirSync(join(repo, ".gate"));
+  writeFileSync(join(repo, ".gate", "baseline.json"), "{\"score\": 7}\n");
+  // Its own parent: attempt worktrees live beside the run directory, and a
+  // run directory straight under tmpdir would share them across test runs.
+  const runDir = join(mkdtempSync(join(tmpdir(), "worktree-carry-run-")), "runs", "carry");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, "contract.json"), JSON.stringify({ id: "carry", carryFiles: [".gate/baseline.json", ".gate/absent.json"] }));
+  const head = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  execFileSync("git", ["-C", repo, "update-ref", candidateRefName("carry"), head]);
+  execFileSync("git", ["-C", repo, "update-ref", runRefName("carry"), head]);
+
+  const attempt = createAttemptWorktree({ repo, runDir, runId: "carry", nodeId: "n", attempt: 1, base: head, declaredReads: [] });
+  const candidate = createCandidateWorktree({ repo, runDir, runId: "carry" });
+
+  for (const path of [attempt.path, candidate]) {
+    assert.equal(readFileSync(join(path, ".gate", "baseline.json"), "utf8"), "{\"score\": 7}\n");
+    assert.equal(existsSync(join(path, ".gate", "absent.json")), false, "a carry file the checkout lacks is skipped, not an error");
+  }
+});
+
+test("carryFiles must stay relative and inside the repository", () => {
+  const directory = mkdtempSync(join(tmpdir(), "worktree-carry-contract-"));
+  for (const bad of [["../outside.json"], ["/etc/hosts"], ["a//b"], "not-a-list"]) {
+    const path = writeContract(directory, fixture({ id: `carry-${Math.random().toString(36).slice(2, 8)}`, carryFiles: bad }));
+    assert.throws(() => validateContract(JSON.parse(readFileSync(path, "utf8")), path), /contract\.carryFiles/u);
+  }
+  const ok = writeContract(directory, fixture({ id: "carry-ok", carryFiles: [".gate/baseline.json"] }));
+  assert.deepEqual(validateContract(JSON.parse(readFileSync(ok, "utf8")), ok).carryFiles, [".gate/baseline.json"]);
 });

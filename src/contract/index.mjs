@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { loadTaskPacket, renderWorkerPrompt, validateEnvPassthrough } from "./task-packet.mjs";
 import { RESERVED_ARTICLES } from "./articles.mjs";
 import { judgmentReasonWarnings, unquotedFilterValueWarnings, validateDefinitionOfDone } from "./definition-of-done.mjs";
@@ -37,7 +37,7 @@ const CONTRACT_FIELDS = new Set([
   "schemaVersion", "contractVersion", "id", "campaignId", "goal", "cwd", "sourceIdentity",
   "maxParallel", "pollIntervalMs", "stallTimeoutSec", "timeoutSec", "maxTurns", "phaseSessionReuse",
   "runtimeDefaults", "runtimes", "nodes", "warnings", "finalVerification", "sharedVerification", "nodeAdvisory", "judges",
-  "judgeIndependence", "envPassthrough",
+  "judgeIndependence", "envPassthrough", "carryFiles",
 ]);
 const DEFAULTS_FIELDS = new Set(["worker", "judge"]);
 const NODE_FIELDS = new Set([
@@ -74,7 +74,7 @@ const GATE_REVIEWS = new Set(["none", "advisory", "blocking"]);
 
 /** @typedef {{id: string, type: string, phase: string, requirementIds?: string[], runtime?: string, dependsOn: string[], taskPacket: TaskPacket, taskPacketFile?: string, prompt: string, definitionOfDone: import("./definition-of-done.mjs").DefinitionOfDoneItem[], gate: ValidatedGate, timeoutSec?: number, maxTurns?: number, requiredCapabilities: CapabilityRequirements, packetHash: string, sourceIdentity: SourceIdentity, replayPolicy: "safe"|"reconcile"|"never", sameProviderReview: boolean, humanStep?: {step: string, command: string}}} ValidatedNode */
 
-/** @typedef {{schemaVersion: number, contractVersion: string, id: string, campaignId: string, goal: string, cwd: string, sourceIdentity: SourceIdentity, runtimes: Record<string, ValidatedRuntime>, runtimeDefaults: {worker?: string, judge?: string}, judges?: string[], judgeIndependence?: "same-vendor", nodes: ValidatedNode[], maxParallel: number, pollIntervalMs: number, stallTimeoutSec: number, timeoutSec: number, maxTurns: number, phaseSessionReuse: boolean, finalVerification?: VerificationCommand[], sharedVerification?: VerificationCommand[], nodeAdvisory?: NodeAdvisoryPolicy, envPassthrough?: string[], warnings: string[]}} ValidatedContract */
+/** @typedef {{schemaVersion: number, contractVersion: string, id: string, campaignId: string, goal: string, cwd: string, sourceIdentity: SourceIdentity, runtimes: Record<string, ValidatedRuntime>, runtimeDefaults: {worker?: string, judge?: string}, judges?: string[], judgeIndependence?: "same-vendor", nodes: ValidatedNode[], maxParallel: number, pollIntervalMs: number, stallTimeoutSec: number, timeoutSec: number, maxTurns: number, phaseSessionReuse: boolean, finalVerification?: VerificationCommand[], sharedVerification?: VerificationCommand[], nodeAdvisory?: NodeAdvisoryPolicy, envPassthrough?: string[], carryFiles?: string[], warnings: string[]}} ValidatedContract */
 /** @typedef {{costUsd?: number, durationSec?: number}} NodeAdvisoryPolicy */
 
 /** @typedef {"pending"|"running"|"done"|"no-op"|"blocked"|"failed"|"exhausted"|"stalled"|"canceled"} NodeStatus */
@@ -137,6 +137,7 @@ export function validateContract(raw, contractPath, options = {}) {
   // The contract-wide passthrough, unioned with each runtime's own at spawn
   // time. Absent keeps every contract authored before the field valid.
   if (raw.envPassthrough !== undefined) validateEnvPassthrough(raw.envPassthrough, "contract.envPassthrough");
+  if (raw.carryFiles !== undefined) validateCarryFiles(raw.carryFiles);
 
   const contractDir = dirname(resolve(contractPath));
   const cwd = resolve(contractDir, typeof raw.cwd === "string" ? raw.cwd : ".");
@@ -751,4 +752,24 @@ function booleanField(value, fallback, label) {
   if (value === undefined) return fallback;
   if (typeof value !== "boolean") throw new TypeError(`${label} must be a boolean`);
   return value;
+}
+
+/**
+ * Files git ignores that every worktree of the run gets a copy of, from the
+ * checkout, because a verification command reads them (`worktree.mjs`). A
+ * path stays relative and inside the repository: the copy is made from the
+ * checkout into a worktree, and nothing outside either may be named.
+ *
+ * @param {unknown} value
+ * @returns {void}
+ */
+function validateCarryFiles(value) {
+  if (!Array.isArray(value) || value.length > 32) throw new TypeError("contract.carryFiles must be an array of at most 32 paths");
+  for (const [index, entry] of value.entries()) {
+    const label = `contract.carryFiles[${index}]`;
+    requireString(entry, label);
+    if (isAbsolute(entry) || /^[A-Za-z]:/u.test(entry) || entry.split(/[\\/]/u).some((part) => part === ".." || part === "")) {
+      throw new TypeError(`${label} must be a relative path inside the repository: ${entry}`);
+    }
+  }
 }

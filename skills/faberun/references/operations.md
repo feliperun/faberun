@@ -174,12 +174,11 @@ initialization, registration, transitions and terminal completion;
 The seat is one tmux session, `faberun-seat`, with one window per open
 campaign. It hosts the operator's interactive harness and never drives a run:
 state writes stay with the controller, and a dead pane cannot touch `.runs/`.
-The harness registry (`src/seat/harnesses.mjs`) declares five entries — `claude`,
-`codex`, `zcode`, `dsh`, `agy` — each with interactive argv, an environment
-marker, and `canRenderAmbient` (claude only).
+Harnesses: `claude`, `codex`, `zcode`, `dsh`, `agy`; `--model` (claude and
+codex only) defaults to `haiku` on claude.
 
 ```bash
-faberun seat start <campaign-id> --cwd <dir> [--harness <name>]
+faberun seat start <campaign-id> --cwd <dir> [--harness <name>] [--model <id>]
 faberun seat attach [<campaign-id>] [--cwd <dir>] [--ssh <host>]
 faberun seat status [--json] [--cwd <dir>]
 faberun seat stop [<campaign-id>] [--cwd <dir>]

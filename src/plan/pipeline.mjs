@@ -501,17 +501,20 @@ async function runPlanningStages(options) {
     ...allowanceEventFields(freezeAllowance),
   });
 
-  const approved = approveBelow === "high" ? true : approveBelow === "none" ? false : highestRiskTier !== "high";
+  // Measured 2026-12-19: a plan froze with seven major findings open (rounds stop on criticals) and its approval question named only the risk tier.
+  const openMajors = findings.filter((finding) => finding.severity === "major");
+  const approved = openMajors.length === 0 && (approveBelow === "high" ? true : approveBelow === "none" ? false : highestRiskTier !== "high");
   const planPath = join(plansDir, "plan.json");
-  // The final bytes — status and approval included — are written first; the
-  // sidecar then covers exactly those bytes, and nothing rewrites the plan
-  // afterward. The written record is the plan.json the brief will read.
+  // The final bytes (status and approval included) are written first; the sidecar covers exactly
+  // those bytes and nothing rewrites the plan after. That record is the plan.json the brief reads.
   writeFrozenPlan(plansDir, /** @type {import("./freeze.mjs").FrozenPlan} */ (frozen), { status: "frozen", approved });
   if (!approved) {
     await campaignCli([
       "note", campaignId, "--cwd", cwd, "--session-id", PLANNER_SESSION_ID,
       "--kind", "open-question", "--question-id", `plan-${phase}-approval`,
-      "--text", `Plan for phase ${phase} carries a ${highestRiskTier}-risk node; approval is required under --approve-below ${approveBelow}.`,
+      "--text", openMajors.length
+        ? `Plan for phase ${phase} froze with ${openMajors.length} major review finding(s) open: ${openMajors.slice(0, 20).map((finding) => `${finding.id} (${finding.nodeId})`).join(", ")}. Read them in plan.json, fix the contract or the plan, then approve.`
+        : `Plan for phase ${phase} carries a ${highestRiskTier}-risk node; approval is required under --approve-below ${approveBelow}.`,
     ]);
   }
   logStage("approval", { approved, approveBelow, highestRiskTier });
