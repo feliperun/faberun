@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.36.0](https://github.com/feliperun/faberun/compare/v0.35.0...v0.36.0) (2026-12-19)
+
+
+### Features
+
+* guard campaigns against duplicate runs, carry ignored files and retry converging nodes ([faf7575](https://github.com/feliperun/faberun/commit/faf7575167d21698d0ed465149b79cd228444851))
+
 ## [0.35.0](https://github.com/feliperun/faberun/compare/v0.34.0...v0.35.0) (2026-12-19)
 
 
