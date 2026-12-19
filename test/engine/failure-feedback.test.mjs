@@ -58,15 +58,18 @@ test("a failing command past the sixteenth is still recorded, so its retry is to
 });
 
 test("after a failure, a long proof is skipped and a short one still runs", async () => {
+  /** @param {string} directory */
+  const commandsIn = (directory) => {
+    /** @param {string} name */
+    const marker = (name) => [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(join(directory, name))}, "ran")`];
+    return [
+      { argv: [process.execPath, "-e", "process.exit(1)"], timeoutSec: 30 },
+      { argv: marker("long"), timeoutSec: 900 },
+      { argv: marker("short"), timeoutSec: 300 },
+    ];
+  };
   const directory = mkdtempSync(join(tmpdir(), "verification-skip-long-"));
-  /** @param {string} name */
-  const marker = (name) => [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(join(directory, name))}, "ran")`];
-  const commands = [
-    { argv: [process.execPath, "-e", "process.exit(1)"], timeoutSec: 30 },
-    { argv: marker("long"), timeoutSec: 900 },
-    { argv: marker("short"), timeoutSec: 300 },
-  ];
-  const result = await runVerification(commands, directory, { skipLongAfterFailure: true });
+  const result = await runVerification(commandsIn(directory), directory, { skipLongAfterFailure: true });
   assert.equal(result.passed, false);
   assert.equal(existsSync(join(directory, "long")), false, "the 900s proof is not run after a failure");
   assert.equal(existsSync(join(directory, "short")), true, "a proof declared at 300s or less still runs");
@@ -76,7 +79,7 @@ test("after a failure, a long proof is skipped and a short one still runs", asyn
   assert.equal(compactVerification(result).commands[1].skipped, true, "the skip survives into node state");
 
   const full = mkdtempSync(join(tmpdir(), "verification-run-all-"));
-  const all = await runVerification(commands.map((command, index) => index ? { ...command, argv: command.argv.map((part) => part.replace(directory, full)) } : command), full);
+  const all = await runVerification(commandsIn(full), full);
   assert.equal(existsSync(join(full, "long")), true, "without the option every proof runs, as the candidate pass needs");
   assert.equal(all.commands.some((command) => command.skipped), false);
 });
