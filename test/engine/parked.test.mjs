@@ -246,6 +246,25 @@ test("done-when 6: supervise on a parked run reports attention, keeps ticking an
   assert.equal(metadata.attention.code, "provider_error", "the durable attention anchor names the parked code");
 });
 
+test("supervise with exitOnPark returns parked on its first parked tick and names the node that needs the operator", async () => {
+  const runDir = makeRunDir();
+  writeSnapshot(runDir, "alpha", { status: "failed", error: { code: "provider_error", message: "boom" } });
+  const clock = fakeClock("2026-09-14T00:00:00Z");
+  const outcome = await superviseRun(runDir, {
+    exitOnPark: true,
+    intervalSec: 1,
+    maxTicks: 5,
+    now: clock.now,
+    sleep: async () => {},
+    launch: () => { throw new Error("a parked run is never relaunched"); },
+  });
+  assert.equal(outcome.state, "parked");
+  assert.equal(outcome.ticks, 1, "nothing a later tick could see would change the answer");
+  assert.equal(outcome.reason, "needs the operator: alpha:failed(provider_error)");
+  const metadata = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8"));
+  assert.equal(metadata.attention.code, "provider_error", "the attention anchor is still written before the exit");
+});
+
 test("done-when 7: attention re-emits at 10m, 1h, 4h and every 4h, survives a restart and is deduped per slot", async () => {
   assert.equal(attentionScheduleSlot(-1), -1);
   assert.equal(attentionScheduleSlot(10 * 60_000), 0);

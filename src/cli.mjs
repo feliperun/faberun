@@ -103,7 +103,7 @@ export function hasDetachedBootstrapNonce() {
 export const COMMAND_OPTIONS = {
   run: { detach: { type: "boolean" }, "base-ref": { type: "string" }, "fresh-preflight": { type: "boolean" } },
   resume: { detach: { type: "boolean" }, node: { type: "string" }, reconcile: { type: "string" }, answer: { type: "string" }, reauthor: { type: "string" }, "approve-below": { type: "string" }, "fresh-preflight": { type: "boolean" } },
-  supervise: { detach: { type: "boolean" }, interval: { type: "string" } },
+  supervise: { detach: { type: "boolean" }, interval: { type: "string" }, "keep-watching": { type: "boolean" } },
   cancel: {},
   preflight: { static: { type: "boolean" }, json: { type: "boolean" }, "time-verification": { type: "boolean" } },
   validate: {},
@@ -489,13 +489,14 @@ async function main(argv) {
       // The supervisor is not a controller: it takes no lock, so there is no
       // bootstrap handshake to wait on. Spawning and reporting the pid is the
       // whole contract with the host scheduler that started it.
-      const child = detachSelf("supervise", target, ["--interval", String(intervalSec)]);
+      const child = detachSelf("supervise", target, ["--interval", String(intervalSec), "--keep-watching"]);
       if (child.pid === undefined) throw new Error("detached child has no pid");
       process.stdout.write(`[supervise] detached · pid ${child.pid} · every ${intervalSec}s · ${runDir}\n`);
       return;
     }
     const outcome = await superviseRun(runDir, {
       intervalSec,
+      exitOnPark: values["keep-watching"] !== true,
       launch: async (target) => {
         const child = detachSelf("resume", target);
         if (child.pid === undefined) throw new Error("detached child has no pid");
@@ -504,7 +505,8 @@ async function main(argv) {
       },
     });
     process.stdout.write(`[supervise] ${outcome.state} · ${outcome.launches} resume${outcome.launches === 1 ? "" : "s"} over ${outcome.ticks} checks${outcome.reason ? ` · ${outcome.reason}` : ""}\n`);
-    if (outcome.state !== "done") process.exitCode = 1;
+    if (outcome.state === "parked") process.exitCode = 3;
+    else if (outcome.state !== "done") process.exitCode = 1;
     return;
   }
   if (command === "cancel") { await cancelRun(target); return; }

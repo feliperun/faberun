@@ -657,11 +657,28 @@ async function reportParkedAttention(runDir, progress, now) {
 }
 
 /**
+ * The nodes that stopped the run, each with the code that stopped it, so the
+ * line an operator reads names what to resume.
+ *
+ * @param {RunProgress} progress
+ * @returns {string}
+ */
+function parkedSummary(progress) {
+  const nodes = (progress.outcomeNodes ?? []).map((node) => `${node.id}:${node.status ?? "unknown"}${node.errorCode ? `(${node.errorCode})` : ""}`);
+  return `needs the operator: ${nodes.join(", ") || "no nodes named"}`;
+}
+
+/**
  * Watch one run and relaunch its controller until every node is terminal.
  *
  * @param {string} runDir
- * @param {{intervalSec?: number, heartbeatIntervalMs?: number, launch: (runDir: string) => Promise<void>|void, sleep?: (ms: number) => Promise<void>, now?: () => number, onTick?: (tick: {progress: RunProgress, alive: boolean, launched: boolean}) => void, maxTicks?: number, terminate?: (runDir: string, breach: HeartbeatBreach) => Promise<void>|void, kill?: (pid: number, signal: string) => void, alive?: (pid: number) => boolean, graceMs?: number, killGraceMs?: number}} options
- * @returns {Promise<{state: "done"|"stopped", ticks: number, launches: number, reason?: string}>}
+ * `exitOnPark` returns `parked` once every node has stopped and one needs the
+ * operator, instead of re-announcing the attention on its schedule: the
+ * foreground caller is usually an agent that only learns anything when this
+ * process exits, while a detached watchdog has nobody reading its exit code.
+ *
+ * @param {{exitOnPark?: boolean, intervalSec?: number, heartbeatIntervalMs?: number, launch: (runDir: string) => Promise<void>|void, sleep?: (ms: number) => Promise<void>, now?: () => number, onTick?: (tick: {progress: RunProgress, alive: boolean, launched: boolean}) => void, maxTicks?: number, terminate?: (runDir: string, breach: HeartbeatBreach) => Promise<void>|void, kill?: (pid: number, signal: string) => void, alive?: (pid: number) => boolean, graceMs?: number, killGraceMs?: number}} options
+ * @returns {Promise<{state: "done"|"stopped"|"parked", ticks: number, launches: number, reason?: string}>}
  */
 export async function superviseRun(runDir, options) {
   const intervalMs = Math.max(1, Math.round((options.intervalSec ?? DEFAULT_SUPERVISE_INTERVAL_SEC) * 1000));
@@ -692,14 +709,22 @@ export async function superviseRun(runDir, options) {
       options.onTick?.({ progress, alive: false, launched: false });
       return { state: "done", ticks, launches };
     }
+    const lock = readLock(runDir);
+    const lockAlive = lock !== null && !lockStale(lock);
     if (progress.state === "done" && progress.runOutcome === "parked") {
       await reportParkedAttention(runDir, progress, now());
       options.onTick?.({ progress, alive: false, launched: false });
+      // Measured 2026-12-19: a foreground supervisor launched by an agent
+      // looped for two hours over a parked run ("0 resumes over 19 checks")
+      // because nothing it waits for could ever happen; the agent only wakes
+      // when the process exits. Exiting is the signal. A live lock means the
+      // controller is still settling, so one more tick is owed to it.
+      if (options.exitOnPark && !lockAlive) {
+        return { state: "parked", ticks, launches, reason: parkedSummary(progress) };
+      }
       await sleep(intervalMs);
       continue;
     }
-    const lock = readLock(runDir);
-    const lockAlive = lock !== null && !lockStale(lock);
     const heartbeat = readHeartbeat(runDir);
     // A breach on a live lock is a dead controller the lock cannot see: it is
     // killed before the relaunch; a dead lock needs no kill.
