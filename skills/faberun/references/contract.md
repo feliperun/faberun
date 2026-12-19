@@ -108,6 +108,9 @@ candidate command's real duration before naming it in `verification` or a
 worker instruction — `preflight <contract.json> --time-verification` runs each
 declared command once and fails the contract when it cannot fit that timeout.
 After a failure, an attempt skips later commands declared over 300s.
+A `cargo test` or `go test` that exits 0 without running a single test (a
+filter that matched nothing) fails, in `verification` and in a Definition of
+Done command proof alike: the proof measured nothing.
 
 An `autonomous` packet declares `writeRoots` instead of `writeFiles`:
 whole-repo read, write bounded to the listed files/directories. An

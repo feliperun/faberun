@@ -34,6 +34,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { processStartToken } from "../run/lock.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { runMutation } from "./mutation.mjs";
+import { emptyTestRun } from "./empty-test-run.mjs";
 import { SANDBOX_BLOCKED_WRITE } from "../contract/worker-result.mjs";
 import { isAbsolute, join, resolve } from "node:path";
 import { isContained } from "../util.mjs";
@@ -426,6 +427,16 @@ function runCommand(command, baseCwd, commandCwd, attempt, signal, options, comm
         error: error ? String(error.message ?? error) : null,
         passed: !error && !timedOut && exitCode === 0 && !signalName,
       };
+      // A runner that exits 0 on an empty selection is judged on its output,
+      // and only when the output is whole: a tail that lost the early result
+      // lines could hide the test binary that did run something.
+      if (result.passed && !stdout.truncated() && !stderr.truncated()) {
+        const empty = emptyTestRun(command.argv, `${result.stdout}\n${result.stderr}`);
+        if (empty) {
+          result.passed = false;
+          result.error = empty;
+        }
+      }
       // The controller's own sandbox mode bounds where a toolchain may write;
       // a caller may name it, and a controller launched under `dsh` inherits it
       // in `DSH_PERMISSION_MODE`. Only `workspace-write` classifies.
@@ -539,6 +550,7 @@ function terminateGroup(child) {
  */
 function boundedTail(maxBytes) {
   let value = Buffer.alloc(0);
+  let truncated = false;
   return {
     /**
      * @param {string|Buffer} chunk
@@ -546,11 +558,13 @@ function boundedTail(maxBytes) {
     add(chunk) {
       value = Buffer.concat([value, Buffer.from(chunk)]);
       if (value.length > maxBytes) {
+        truncated = true;
         let start = value.length - maxBytes;
         while (start < value.length && (value[start] & 0xc0) === 0x80) start += 1;
         value = value.subarray(start);
       }
     },
     value: () => value.toString("utf8"),
+    truncated: () => truncated,
   };
 }
