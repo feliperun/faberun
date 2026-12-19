@@ -487,27 +487,6 @@ test("linked-worktree Git identity changes fail closed", () => {
   assert.equal(readFileSync(excludePath, "utf8"), edited, "the shared file is never rewritten to replay the old rules");
 });
 
-test("the rules from before keep every other ignore layer: per-directory and core.excludesFile", () => {
-  const parent = mkdtempSync(join(tmpdir(), "runner-verification-exclude-layers-"));
-  const repository = join(parent, "repository");
-  mkdirSync(join(repository, "sub"), { recursive: true });
-  writeFileSync(join(repository, "README.md"), "read");
-  writeFileSync(join(repository, "sub", ".gitignore"), "*.tmp\n");
-  initializeGit(repository);
-  const globalExcludes = join(parent, "global-excludes");
-  writeFileSync(globalExcludes, "*.cache\n");
-  execFileSync("git", ["-C", repository, "config", "core.excludesFile", globalExcludes]);
-  const excludePath = join(repository, execFileSync("git", ["-C", repository, "rev-parse", "--git-path", "info/exclude"], { encoding: "utf8" }).trim());
-  mkdirSync(join(excludePath, ".."), { recursive: true });
-  writeFileSync(excludePath, "*.old\n");
-
-  const before = captureWorkspaceSnapshot(repository);
-  writeFileSync(excludePath, "*.new\n");
-  for (const name of ["sub/a.tmp", "b.cache", "c.old", "d.new"]) writeFileSync(join(repository, name), "x\n");
-  const comparison = compareWorkspaceSnapshot(before, repository, { files: ["README.md"], roots: [] });
-  assert.deepEqual(comparison.unexpectedPaths, ["d.new"], "only the rule that was not there before stops applying");
-});
-
 test("POSIX Git paths retain legal backslashes", (t) => {
   if (process.platform === "win32") {
     t.skip("backslash is a path separator on Windows");

@@ -10,11 +10,10 @@
  * the comparison runs under the content captured before the attempt, read
  * from a copy, so the shared file is never rewritten under the other sessions.
  */
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { gitArguments } from "../host/platform.mjs";
+import { boundedGitSync } from "./worktree.mjs";
 
 export const SHARED_EXCLUDE = ".git/info/exclude";
 
@@ -55,15 +54,9 @@ export function standardExcludesWith(cwd, content) {
 
 /** @param {string} cwd @returns {string|null} */
 function globalExcludesFile(cwd) {
-  let configured = "";
-  try {
-    configured = execFileSync("git", gitArguments(["-C", cwd, "config", "--path", "--get", "core.excludesFile"]), {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    // Unset (git exits 1): git falls back to the XDG location below.
-  }
+  // Unset, git exits 1 and falls back to the XDG location below.
+  const result = boundedGitSync(["-C", cwd, "config", "--path", "--get", "core.excludesFile"]);
+  const configured = result.status === 0 ? String(result.stdout ?? "").trim() : "";
   const configHome = process.env.XDG_CONFIG_HOME || (process.env.HOME ? join(process.env.HOME, ".config") : "");
   const path = configured ? resolve(cwd, configured) : configHome ? join(configHome, "git", "ignore") : "";
   return path && existsSync(path) ? path : null;

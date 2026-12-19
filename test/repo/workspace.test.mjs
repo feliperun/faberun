@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 
 import { captureWorkspaceSnapshot, compareWorkspaceSnapshot } from "../../src/repo/workspace.mjs";
 import { validateContract } from "../../src/contract/index.mjs";
-import { fixture, packet, writeContract } from "../helpers.mjs";
+import { fixture, initializeGit, packet, writeContract } from "../helpers.mjs";
 import { createAttemptWorktree, runRefName } from "../../src/repo/worktree.mjs";
 import { RUNS_DIR_NAME } from "../../src/run/paths.mjs";
 
@@ -179,4 +179,27 @@ test("a declared ignore-source edit is judged under the base rules, not failed",
     "*.log\n",
     "the worker's edit is restored after the base-rules snapshot",
   );
+});
+
+// The shared exclude file is replayed from a copy: every other ignore layer
+// has to keep applying exactly as `--exclude-standard` would apply it.
+test("the rules from before keep every other ignore layer: per-directory and core.excludesFile", () => {
+  const parent = mkdtempSync(join(tmpdir(), "runner-verification-exclude-layers-"));
+  const repository = join(parent, "repository");
+  mkdirSync(join(repository, "sub"), { recursive: true });
+  writeFileSync(join(repository, "README.md"), "read");
+  writeFileSync(join(repository, "sub", ".gitignore"), "*.tmp\n");
+  initializeGit(repository);
+  const globalExcludes = join(parent, "global-excludes");
+  writeFileSync(globalExcludes, "*.cache\n");
+  execFileSync("git", ["-C", repository, "config", "core.excludesFile", globalExcludes]);
+  const excludePath = join(repository, execFileSync("git", ["-C", repository, "rev-parse", "--git-path", "info/exclude"], { encoding: "utf8" }).trim());
+  mkdirSync(join(excludePath, ".."), { recursive: true });
+  writeFileSync(excludePath, "*.old\n");
+
+  const before = captureWorkspaceSnapshot(repository);
+  writeFileSync(excludePath, "*.new\n");
+  for (const name of ["sub/a.tmp", "b.cache", "c.old", "d.new"]) writeFileSync(join(repository, name), "x\n");
+  const comparison = compareWorkspaceSnapshot(before, repository, { files: ["README.md"], roots: [] });
+  assert.deepEqual(comparison.unexpectedPaths, ["d.new"], "only the rule that was not there before stops applying");
 });

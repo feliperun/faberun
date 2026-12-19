@@ -86,9 +86,9 @@ marked **(ratchet)**.
 | `status` | `applyRoute` | when a route is applied |
 | `currentRuntime` | `applyRoute` | when a route is applied |
 | `errorCode` | `applyRoute`, `autoRetryNode` **(ratchet)** | when a route is applied; when a node earns its one automatic retry |
-| `unexpectedPaths` | `checkWorkerScope`, `checkPersistedWorkerScope`, `recordScopeFinding` **(ratchet)** | when a scope check fails or an advisory finding is recorded |
-| `unexpectedPathCount` | `checkWorkerScope`, `checkPersistedWorkerScope`, `recordScopeFinding` **(ratchet)** | when a scope check fails or an advisory finding is recorded |
-| `type` | `recordScopeFinding`, `settleAdvisoryReview`, `assertEnvironmentReady`, `renderCampaignHandoffSafely`, `autoRetryNode`, `recordIdentityUnverifiable`, `recordAuxRefusal` **(ratchet)** | each diagnostic sets its own discriminator; there is no single owner today |
+| `unexpectedPaths` | `checkWorkerScope`, `checkPersistedWorkerScope`, `recordScopeFinding`, `revertAttemptPaths` **(ratchet)** | when a scope check fails, an advisory finding is recorded, or out-of-scope writes are undone |
+| `unexpectedPathCount` | `checkWorkerScope`, `checkPersistedWorkerScope`, `recordScopeFinding`, `revertAttemptPaths` **(ratchet)** | when a scope check fails, an advisory finding is recorded, or out-of-scope writes are undone |
+| `type` | `recordScopeFinding`, `revertAttemptPaths`, `settleAdvisoryReview`, `assertEnvironmentReady`, `renderCampaignHandoffSafely`, `autoRetryNode`, `recordIdentityUnverifiable`, `recordAuxRefusal` **(ratchet)** | each diagnostic sets its own discriminator; there is no single owner today |
 | `contractId` | `assertEnvironmentReady` | when the environment preflight fails |
 | `ok` | `assertEnvironmentReady` | when the environment preflight fails |
 | `checks` | `assertEnvironmentReady` | when the environment preflight fails |
@@ -315,9 +315,9 @@ behavior, and a node that declares must not also move the thing it declares.
     "status": { "writers": ["applyRoute"] },
     "currentRuntime": { "writers": ["applyRoute"] },
     "errorCode": { "writers": ["applyRoute", "autoRetryNode"] },
-    "unexpectedPaths": { "writers": ["checkWorkerScope", "checkPersistedWorkerScope", "recordScopeFinding"] },
-    "unexpectedPathCount": { "writers": ["checkWorkerScope", "checkPersistedWorkerScope", "recordScopeFinding"] },
-    "type": { "writers": ["assertEnvironmentReady", "autoRetryNode", "recordAuxRefusal", "recordIdentityUnverifiable", "recordScopeFinding", "renderCampaignHandoffSafely", "settleAdvisoryReview"] },
+    "unexpectedPaths": { "writers": ["checkWorkerScope", "checkPersistedWorkerScope", "recordScopeFinding", "revertAttemptPaths"] },
+    "unexpectedPathCount": { "writers": ["checkWorkerScope", "checkPersistedWorkerScope", "recordScopeFinding", "revertAttemptPaths"] },
+    "type": { "writers": ["assertEnvironmentReady", "autoRetryNode", "recordAuxRefusal", "recordIdentityUnverifiable", "recordScopeFinding", "renderCampaignHandoffSafely", "revertAttemptPaths", "settleAdvisoryReview"] },
     "contractId": { "writers": ["assertEnvironmentReady"] },
     "ok": { "writers": ["assertEnvironmentReady"] },
     "checks": { "writers": ["assertEnvironmentReady"] },
