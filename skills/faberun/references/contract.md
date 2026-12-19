@@ -95,7 +95,7 @@ missing read. A
 discovery packet has empty `writeFiles`; with an empty `readFiles` it may
 read the repository read-only to produce an execution packet — the one
 exception to closed scope — otherwise it is closed to the listed files. Each
-`verification` entry is `{argv, cwd?, timeoutSec? (default 120, max 600),
+`verification` entry is `{argv, cwd?, timeoutSec? (default 120, max 1800),
 repeat? (default 1, max 8), env?, requirementId?}` — at most 32 commands
 (shared and final sets included), 64
 argv items, 32 KiB argv bytes per command. `requirementId` names the spec
@@ -107,13 +107,13 @@ rejected; a node has `taskPacket` or `taskPacketFile`, never both. Measure a
 candidate command's real duration before naming it in `verification` or a
 worker instruction — `preflight <contract.json> --time-verification` runs each
 declared command once and fails the contract when it cannot fit that timeout.
+After a failure, an attempt skips later commands declared over 300s.
 
 An `autonomous` packet declares `writeRoots` instead of `writeFiles`:
-whole-repo read, write bounded to the listed files/directories. Scope is
-advisory, not a gate: a completed attempt whose worker result and
-verification both pass keeps unexpected writes as a `scopeFindings` entry and
-still reaches `done`; only a failed verification turns the unexpected paths
-into part of the failure. Redirect a toolchain's cache/build output under
+whole-repo read, write bounded to the listed files/directories. An
+unexpected write on a passing attempt stays as a `scopeFindings` entry and
+the node reaches `done`; otherwise it is undone before the retry, and a
+retry writing it again fails the node. Redirect a toolchain's cache/build output under
 `.runs/` (git-ignored, outside the snapshot).
 The workspace snapshot skips `.runs`, `.git`, `node_modules`, `.claude`,
 `.codex` at the repository root.

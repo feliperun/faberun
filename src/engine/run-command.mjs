@@ -267,6 +267,15 @@ function servedCheckpoint(logDir, ordinal, identity) {
 /**
  * Run every declared command `repeat` times inside the workspace.
  *
+ * With `skipLongAfterFailure`, once a command has failed, a later command
+ * declared longer than `skipAfterFailureAboveSec` is recorded as skipped
+ * instead of run: the pass is already red, and its retry needs the failure
+ * now, not after the full suite and the end-to-end run. Shorter commands still
+ * run, so one pass reports every cheap failure at once. The declared order is
+ * kept, never reordered: a later command may depend on an earlier one (a
+ * build before the end-to-end run that serves it). A skipped command writes
+ * no checkpoint, so a resume runs it.
+ *
  * @param {unknown} commands
  * @param {string} baseCwd
  * @param {RunVerificationOptions} options
@@ -279,6 +288,11 @@ export async function runVerification(commands, baseCwd, options = {}) {
   /** @type {CheckpointCaches|null} */
   const checkpoints = options.logDir ? { trees: new Map(), dependencyHash: undefined } : null;
   for (const [commandIndex, command] of validated.entries()) {
+    if (options.skipLongAfterFailure && results.some((result) => !result.passed)
+      && (command.timeoutSec ?? 0) > VERIFICATION_LIMITS.skipAfterFailureAboveSec) {
+      results.push({ ...command, cwd: resolveVerificationCwd(baseCwd, command.cwd ?? "."), passed: false, skipped: true, attempts: [] });
+      continue;
+    }
     // Identity before the run: a checkpoint records the tree, environment and
     // dependency inputs the proof was made against, which are the pre-run ones.
     const identity = checkpoints && !command.mutation

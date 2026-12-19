@@ -540,11 +540,13 @@ function undeclaredTestDescription(paths) {
  * is the contract's scope to widen.
  *
  * @param {{sharedVerification?: VerificationCommand[]}} contract
- * @param {{verification?: {commands?: Array<{argv: string[], passed?: boolean, attempts?: Array<{stdout?: string, stderr?: string, exitCode?: number|null, timedOut?: boolean}>}>, error?: unknown}|null, scope?: {boundary?: {files?: string[], roots?: string[], fileRoots?: string[]}}|null}} state
+ * @param {{verification?: {commands?: Array<{argv: string[], passed?: boolean, skipped?: boolean, attempts?: Array<{stdout?: string, stderr?: string, exitCode?: number|null, timedOut?: boolean}>}>, error?: unknown}|null, scope?: {boundary?: {files?: string[], roots?: string[], fileRoots?: string[]}}|null}} state
  * @returns {import("./prompts.mjs").JudgeVerdict}
  */
 export function verificationFailureVerdict(contract, state) {
-  const failedCommands = (state.verification?.commands ?? []).filter((command) => !command.passed);
+  // A command skipped after an earlier failure never ran, so it is no failure
+  // of the work and names no test file.
+  const failedCommands = (state.verification?.commands ?? []).filter((command) => !command.passed && !command.skipped);
   const evidence = failedCommands.length
     ? failedCommands.map((command) => `${command.argv.join(" ")}: ${(command.attempts ?? []).map((attempt) => `exit=${attempt.exitCode ?? "-"}${attempt.timedOut ? " timeout" : ""}`).join(", ")}`).join("; ")
     : state.verification?.error ?? "verification controller failed to execute a command";
@@ -588,11 +590,11 @@ export function candidateOnlyFailures(attempt, candidate) {
   const attemptCommands = verificationCommands(attempt);
   return verificationCommands(candidate)
     .map((command, index) => ({ command, counterpart: attemptCommands[index] }))
-    .filter((pair) => pair.command.passed === false && pair.counterpart?.passed === true)
+    .filter((pair) => pair.command.passed === false && !pair.command.skipped && pair.counterpart?.passed === true)
     .map((pair) => (pair.command.argv ?? []).join(" "));
 }
 
-/** @param {unknown} evidence @returns {Array<{argv?: string[], passed?: boolean}>} */
+/** @param {unknown} evidence @returns {Array<{argv?: string[], passed?: boolean, skipped?: boolean}>} */
 function verificationCommands(evidence) {
   const commands = /** @type {{commands?: unknown}} */ (evidence ?? {}).commands;
   return Array.isArray(commands) ? commands : [];

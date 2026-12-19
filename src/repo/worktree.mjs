@@ -396,6 +396,25 @@ export function sealAttempt({ repo, path, baseSha, runId, nodeId, attempt, exclu
   return { sha, empty };
 }
 
+/**
+ * Put `paths` (relative to `path`) back the way `baseSha` holds them, in the
+ * worktree and in its index: a path the base has is checked out from it, any
+ * other is deleted. This is how an attempt's write outside its scope is undone
+ * before the next attempt seals the worktree and builds on it.
+ *
+ * @param {{path: string, baseSha: string, paths: string[]}} args
+ */
+export function revertPaths({ path, baseSha, paths }) {
+  const literal = (/** @type {string} */ item) => `:(literal)${item}`;
+  const inBase = paths.filter((item) => boundedGitSync(["-C", path, "cat-file", "-e", `${baseSha}:./${item}`]).status === 0);
+  const added = paths.filter((item) => !inBase.includes(item));
+  if (added.length) {
+    runGit(["-C", path, "rm", "-q", "--cached", "--ignore-unmatch", "--", ...added.map(literal)]);
+    for (const item of added) rmSync(join(path, item), { force: true, recursive: true });
+  }
+  if (inBase.length) runGit(["-C", path, "checkout", "-q", baseSha, "--", ...inBase.map(literal)]);
+}
+
 /** @param {string} path @returns {boolean} */
 function stagedNothing(path) {
   try {

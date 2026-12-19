@@ -2,7 +2,8 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { fail, isContained, tailText } from "../util.mjs";
+import { boundedUtf8, fail, isContained, tailText } from "../util.mjs";
+import { commandFailureExcerpt, FAILURE_EXCERPT_BYTES } from "./failure-excerpt.mjs";
 
 export const VERIFICATION_LIMITS = Object.freeze({
   stdoutBytes: 16 * 1024,
@@ -22,7 +23,17 @@ export const VERIFICATION_LIMITS = Object.freeze({
   // attempt above this.
   maxTimeoutSec: 1_800,
   stateStdoutBytes: 2 * 1024,
-  stateCommands: 16,
+  // The node's own ceiling (packet, shared and final commands together), so
+  // every command a node runs is in its state. Measured 2026-12-17 on a
+  // downstream campaign: at 16, a closing node's 25th command failed and the
+  // retry read "verification controller failed to execute a command".
+  stateCommands: 32,
+  // After a failed command, a later one declared longer than this is skipped
+  // in the attempt pass (`runVerification`'s `skipLongAfterFailure`): the
+  // attempt is already red, and a full suite or an e2e run only delays the
+  // retry. Measured 2026-12-17 on a downstream campaign: 62 of the 88 minutes
+  // its red verification passes spent came after the first failure.
+  skipAfterFailureAboveSec: 300,
   stateAttempts: 4,
   stateAttemptRecords: 16,
   stateArgvBytes: 8 * 1024,
@@ -79,7 +90,7 @@ export const MUTATION_TIERS = Object.freeze({
 /**
  * A command with its repeated attempts.
  *
- * @typedef {VerificationCommand & {passed: boolean, attempts: VerificationAttemptResult[]}} VerificationCommandResult
+ * @typedef {VerificationCommand & {passed: boolean, attempts: VerificationAttemptResult[], skipped?: boolean, failureExcerpt?: string}} VerificationCommandResult
  */
 
 /**
@@ -94,7 +105,7 @@ export const MUTATION_TIERS = Object.freeze({
  * from; the serving is `engine/run-command.mjs`'s, the record's shape is
  * validated here.
  *
- * @typedef {{signal?: AbortSignal, logDir?: string, writeFiles?: string[], onAttemptStart?: (attempt: VerificationAttempt) => void, onAttemptSpawn?: (attempt: VerificationAttempt) => void, onAttemptComplete?: (attempt: VerificationAttempt) => void}} VerificationOptions
+ * @typedef {{signal?: AbortSignal, logDir?: string, writeFiles?: string[], skipLongAfterFailure?: boolean, onAttemptStart?: (attempt: VerificationAttempt) => void, onAttemptSpawn?: (attempt: VerificationAttempt) => void, onAttemptComplete?: (attempt: VerificationAttempt) => void}} VerificationOptions
  */
 
 /**
@@ -219,14 +230,67 @@ export function compactVerification(result) {
       repeat: command.repeat,
       env: command.env,
       passed: Boolean(command.passed),
+      ...(command.skipped ? { skipped: true } : {}),
+      ...failureExcerptOf(command),
       attempts: (command.attempts ?? []).slice(0, VERIFICATION_LIMITS.stateAttempts).map((attempt) => ({
         ...attempt,
-        stdout: tailText(attempt.stdout, VERIFICATION_LIMITS.stateStdoutBytes),
-        stderr: tailText(attempt.stderr, VERIFICATION_LIMITS.stateStdoutBytes),
+        stdout: tailText(attempt.stdout, command.passed ? PASSED_TAIL_BYTES : VERIFICATION_LIMITS.stateStdoutBytes),
+        stderr: tailText(attempt.stderr, command.passed ? PASSED_TAIL_BYTES : VERIFICATION_LIMITS.stateStdoutBytes),
       })),
     });
   }
-  return { passed: Boolean(result?.passed), commands };
+  return { passed: Boolean(result?.passed), commands: fitCommandState(commands) };
+}
+
+// A passing command's output is read by no retry and no verdict; its last
+// lines stay for a person reading the state.
+const PASSED_TAIL_BYTES = 256;
+// The commands' share of a node snapshot, which `writeNode` refuses past
+// 128 KiB next to the 16 process attempts and the rest of the node's state.
+const COMMAND_STATE_BYTES = 48 * 1024;
+
+/**
+ * Keep the recorded commands inside their share of the snapshot, giving up
+ * the least useful output first: passing tails, then failing tails (the
+ * excerpt keeps the failure), then two thirds of each excerpt. What is left
+ * is the argv, the exit codes and the head of each failure.
+ *
+ * @param {VerificationCommandResult[]} commands
+ * @returns {VerificationCommandResult[]}
+ */
+function fitCommandState(commands) {
+  const fits = () => Buffer.byteLength(JSON.stringify(commands), "utf8") <= COMMAND_STATE_BYTES;
+  /** @param {(command: VerificationCommandResult) => boolean} which */
+  const dropTails = (which) => {
+    for (const command of commands) {
+      if (which(command)) command.attempts = command.attempts.map((attempt) => ({ ...attempt, stdout: "", stderr: "" }));
+    }
+  };
+  if (fits()) return commands;
+  dropTails((command) => command.passed);
+  if (fits()) return commands;
+  dropTails(() => true);
+  if (fits()) return commands;
+  for (const command of commands) {
+    if (command.failureExcerpt) command.failureExcerpt = boundedUtf8(command.failureExcerpt, FAILURE_EXCERPT_BYTES / 3);
+  }
+  return commands;
+}
+
+/**
+ * A failed command's excerpt, taken while its whole output tail is still in
+ * hand: the persisted tail is cut to `stateStdoutBytes`, and a long stack can
+ * push the failing test's name out of it. A record compacted again (a served
+ * checkpoint, a re-read state) keeps the excerpt it already carries.
+ *
+ * @param {VerificationCommandResult} command
+ * @returns {{failureExcerpt?: string}}
+ */
+function failureExcerptOf(command) {
+  if (typeof command.failureExcerpt === "string") return { failureExcerpt: boundedUtf8(command.failureExcerpt, FAILURE_EXCERPT_BYTES) };
+  if (command.passed || command.skipped) return {};
+  const excerpt = commandFailureExcerpt(command.attempts?.at(-1));
+  return excerpt ? { failureExcerpt: excerpt } : {};
 }
 
 /**

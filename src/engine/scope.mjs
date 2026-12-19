@@ -13,13 +13,13 @@ import { relative, resolve } from "node:path";
 
 import { SETTLED } from "./prompts.mjs";
 import { appendTransitionEvent, recordExecutionOverride, transition, writeNode } from "./state.mjs";
-import { attemptWorkspace } from "../repo/worktree.mjs";
+import { attemptWorkspace, revertPaths } from "../repo/worktree.mjs";
 
 import { errorCode, errorMessage, excerpt, isContained, shellWords } from "../util.mjs";
 import { executeControllerVerification } from "./verify.mjs";
 import { providerReceiptsFromInvocationTail, settleInvocation } from "../run/operations.mjs";
 import { readJson } from "../run/store.mjs";
-import { scopeFindingFromScope } from "../contract/scope-findings.mjs";
+import { MAX_SCOPE_FINDING_PATHS, scopeFindingFromScope } from "../contract/scope-findings.mjs";
 import { captureWorkspaceScope, compareWorkspaceSnapshot, validateWorkspaceScopeBoundary } from "../repo/workspace.mjs";
 
 /** @typedef {import("../contract/index.mjs").BoundedScope} BoundedScope */
@@ -218,6 +218,7 @@ export function checkWorkerScope(contract, runDir, job, lock, options = {}) {
     state.scope = bounded;
     if (!scope.unexpectedPaths.length) return true;
     job.scopeViolation = true;
+    job.unexpectedPaths = scope.unexpectedPaths;
     // A completed attempt whose controller verification passes never fails
     // on scope alone (TECH-SPEC lean, rule 1): the caller defers the verdict
     // until verification has run and records an advisory finding instead.
@@ -228,6 +229,12 @@ export function checkWorkerScope(contract, runDir, job, lock, options = {}) {
     // paths every other surface reports.
     const cited = proofCitedWrites(job.node, bounded.unexpectedPaths, job.cwd);
     if (options.deferViolation && !cited.length) return true;
+    // An attempt that did not complete (its provider failed or ran out, its
+    // result is not done) has its uncited writes undone and settles on how it
+    // ended. Measured 2026-12-17 on a downstream campaign: a worker ran out of
+    // provider credit after writing one file outside its roots, and the node
+    // failed for good instead of waiting for the credit with the others.
+    if (!cited.length && revertAttemptPaths(runDir, job, scope.unexpectedPaths, lock)) return true;
     const message = cited.length
       // Kept short on purpose: an error message is capped at 120 characters,
       // and the proof that names the path is the part a reader cannot recover
@@ -249,6 +256,53 @@ export function checkWorkerScope(contract, runDir, job, lock, options = {}) {
     }
     return false;
   }
+}
+/**
+ * Undo `paths` in the attempt's worktree, back to the commit the attempt
+ * started from, so the next attempt that seals this worktree does not build
+ * on them. False when they cannot be undone, and the caller keeps the verdict
+ * it had.
+ *
+ * @param {string} runDir @param {Job} job @param {string[]} paths @param {LockHandle} lock
+ * @returns {boolean}
+ */
+function revertAttemptPaths(runDir, job, paths, lock) {
+  const state = job.state;
+  const baseSha = state.worktree?.baseSha;
+  if (!baseSha || paths.length > MAX_SCOPE_FINDING_PATHS) return false;
+  try {
+    revertPaths({ path: job.cwd, baseSha, paths });
+  } catch {
+    return false;
+  }
+  job.scopeViolation = false;
+  state.revertedPaths = paths;
+  writeNode(runDir, state, lock);
+  appendTransitionEvent(runDir, state, state.status, state.status, { type: "scope.reverted", unexpectedPaths: paths, unexpectedPathCount: paths.length }, lock);
+  return true;
+}
+/**
+ * A completed attempt whose verification failed, with writes outside its
+ * scope: when a retry follows, the writes are undone before it, and the retry
+ * prompt says so. Writing a path again that an earlier attempt of this node
+ * already had undone ends the node instead of spending another attempt on the
+ * same write: the node's scope, not its worker, is what has to change.
+ *
+ * @param {string} runDir @param {ValidatedNode} node @param {Job} job @param {LockHandle} lock
+ * @returns {boolean} true when the node was settled here
+ */
+export function settleRedAttemptScope(runDir, node, job, lock) {
+  const state = job.state;
+  const paths = job.scopeViolation ? job.unexpectedPaths ?? [] : [];
+  if (!paths.length || state.revisions >= (node.gate.maxRevisions ?? 1)) return false;
+  const rewritten = paths.filter((path) => state.revertedPaths?.includes(path));
+  if (!rewritten.length) {
+    revertAttemptPaths(runDir, job, paths, lock);
+    return false;
+  }
+  const message = `widen writeFiles/writeRoots or narrow the task: rewrote undone paths (${rewritten.length}): ${rewritten.slice(0, 4).join(", ")}`;
+  transition(runDir, state, "failed", { phase: "worker", error: { code: "unexpected_write", message: excerpt(message) } }, lock);
+  return true;
 }
 /**
  * A result-only continuation is not implementation work. Its baseline is

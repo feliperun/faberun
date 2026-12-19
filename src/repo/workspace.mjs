@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { fail, isContained } from "../util.mjs";
 import { normalizeManagedSignalBlock } from "./signal-block.mjs";
 import { RUNS_DIR_NAME } from "../run/paths.mjs";
+import { SHARED_EXCLUDE, sharedExcludeBefore, standardExcludesWith } from "./shared-exclude.mjs";
 
 /** A `node_modules` directory at any depth, matched as a whole path segment. */
 const NODE_MODULES_SEGMENT = /(?:^|\/)node_modules(?:\/|$)/u;
@@ -142,9 +143,11 @@ export function compareWorkspaceSnapshot(before, cwd, scope = {}) {
   const currentIgnoreSources = captureIgnoreSources(root);
   const changedIgnoreSources = changedSnapshotPaths(before.ignoreSources, currentIgnoreSources);
   // A changed ignore source inside the declared scope is the node's own work:
-  // it is judged under the base rules instead of failing. Anything outside the
-  // scope still fails closed before scope matching.
-  if (changedIgnoreSources.some((path) => !isDeclaredScopePath(allowed, path))) {
+  // it is judged under the base rules instead of failing, and so is the shared
+  // exclude file every worktree reads (`shared-exclude.mjs`). Anything else
+  // outside the scope still fails closed before scope matching.
+  const sharedExclude = sharedExcludeBefore(before.ignoreSources);
+  if (changedIgnoreSources.some((path) => !isDeclaredScopePath(allowed, path) && !(path === SHARED_EXCLUDE && sharedExclude !== undefined))) {
     throw ignoreSourcesChanged(before.ignoreSources, currentIgnoreSources);
   }
   /** @type {WorkspaceSnapshot} */
@@ -229,7 +232,7 @@ function captureWorkspaceEntriesUnderBaseRules(root, beforeIgnoreSources, change
   try {
     for (const path of changedIgnoreSources) {
       const beforeEntry = beforeByPath.get(path);
-      if (beforeEntry !== undefined && typeof beforeEntry.content !== "string") continue;
+      if (path === SHARED_EXCLUDE || (beforeEntry !== undefined && typeof beforeEntry.content !== "string")) continue;
       const child = ignoreSourceAbsolutePath(root, path);
       const saved = readReplayableFileState(child);
       if (saved === undefined) continue;
@@ -237,7 +240,7 @@ function captureWorkspaceEntriesUnderBaseRules(root, beforeIgnoreSources, change
       if (beforeEntry === undefined) removeReplayableFile(child);
       else if (typeof beforeEntry.content === "string") writeReplayableFile(child, beforeEntry.content);
     }
-    paths = relevantWorkspacePaths(root);
+    paths = relevantWorkspacePaths(root, changedIgnoreSources.includes(SHARED_EXCLUDE) ? sharedExcludeBefore(beforeIgnoreSources) : undefined);
   } finally {
     for (const { path, saved } of restorations.reverse()) restoreReplayableFileState(path, saved);
   }
@@ -437,8 +440,10 @@ const ROOT_IGNORE_SOURCES = [".faberunignore", ".gitignore", ".git/config"];
 
 /**
  * Whether a workspace-relative path is one `captureIgnoreSources` fingerprints,
- * so a worker that changes it fails its node with `snapshot_ignore_changed`.
- * A `.gitignore` counts at any depth outside the directories the walk skips.
+ * so a worker that changes it outside its scope fails its node with
+ * `snapshot_ignore_changed`; the shared `.git/info/exclude` is judged under
+ * its content from before instead (`shared-exclude.mjs`). A `.gitignore`
+ * counts at any depth outside the directories the walk skips.
  *
  * @param {string} path
  * @returns {boolean}
@@ -660,19 +665,21 @@ function resolveScopePath(root, path) {
 }
 /**
  * @param {string} cwd
+ * @param {string} [sharedExclude] the shared exclude file's rules to use instead of the file's own
  * @returns {string[]}
  */
-function relevantWorkspacePaths(cwd) {
-  const args = ["-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"];
+function relevantWorkspacePaths(cwd, sharedExclude) {
+  let faberunIgnore = false;
   try {
     lstatSync(resolve(cwd, ".faberunignore"));
-    args.push("--exclude-from=.faberunignore");
+    faberunIgnore = true;
   } catch (error) {
     if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
       throw fail("snapshot_read_error", `cannot inspect .faberunignore: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  args.push("-z");
+  const excludes = sharedExclude === undefined ? null : standardExcludesWith(cwd, sharedExclude);
+  const args = ["-C", cwd, "ls-files", "--cached", "--others", ...(excludes?.args ?? ["--exclude-standard"]), ...(faberunIgnore ? ["--exclude-from=.faberunignore"] : []), "-z"];
   let output;
   try {
     output = execFileSync("git", gitArguments(args), {
@@ -683,6 +690,8 @@ function relevantWorkspacePaths(cwd) {
     });
   } catch (error) {
     throw fail("snapshot_git_error", `cannot enumerate relevant workspace files: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    excludes?.cleanup();
   }
   const paths = new Set();
   for (const value of output.toString("utf8").split("\0")) {

@@ -165,10 +165,11 @@ test("the first terminal settlement from a scope failure persists provider recei
   const path = writeContract(directory, fixture({
     id: "intent-scope-failure-receipts-run",
     pollIntervalMs: 10,
-    nodes: [{ id: "build", type: "backend", taskPacket: packetForFixture(), gate: false }],
+    nodes: [{ id: "build", type: "backend", taskPacket: packetForFixture({ verification: [{ argv: [process.execPath, "unexpected.txt"] }] }), gate: false }],
   }));
-  // An incomplete worker (a failed turn) that wrote outside its scope keeps
-  // the terminal verdict: only a completed attempt is advisory.
+  // An incomplete worker (a failed turn) that wrote outside its scope onto a
+  // file its own proof names keeps the terminal verdict: only an uncited
+  // write is undone and left to how the attempt ended.
   const first = await withFakeCodex(directory, "write-unexpected-failed", async () => runContract(path));
   const runDir = /** @type {import("../../src/cli.mjs").RunOutcome} */ (first).runDir;
   const state = nodeState(first);

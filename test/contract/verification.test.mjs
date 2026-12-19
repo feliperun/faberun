@@ -473,13 +473,18 @@ test("linked-worktree Git identity changes fail closed", () => {
     /ignore sources changed/u,
   );
 
+  // The shared exclude file is the exception: every worktree of the
+  // repository reads it, so a sibling session may edit it mid-node. The
+  // comparison then runs under the rules from before, and a file the new rule
+  // would hide is still judged.
   const beforeExclude = captureWorkspaceSnapshot(first);
   const excludePath = execFileSync("git", ["-C", first, "rev-parse", "--git-path", "info/exclude"], { encoding: "utf8" }).trim();
-  writeFileSync(excludePath, `${readFileSync(excludePath, "utf8")}\nlinked-hidden.txt\n`);
-  assert.throws(
-    () => compareWorkspaceSnapshot(beforeExclude, first, { files: [".git"], roots: [] }),
-    /ignore sources changed/u,
-  );
+  const edited = `${readFileSync(excludePath, "utf8")}\n# a sibling session's block\nlinked-hidden.txt\n`;
+  writeFileSync(excludePath, edited);
+  writeFileSync(join(first, "linked-hidden.txt"), "hidden\n");
+  const comparison = compareWorkspaceSnapshot(beforeExclude, first, { files: ["README.md"], roots: [] });
+  assert.deepEqual(comparison.unexpectedPaths, ["linked-hidden.txt"], "a file the new rule hides is still judged");
+  assert.equal(readFileSync(excludePath, "utf8"), edited, "the shared file is never rewritten to replay the old rules");
 });
 
 test("POSIX Git paths retain legal backslashes", (t) => {
