@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.35.0](https://github.com/feliperun/faberun/compare/v0.34.0...v0.35.0) (2026-12-19)
+
+
+### Features
+
+* wake the operator, refuse empty test runs, and fix report attribution ([0cf40c4](https://github.com/feliperun/faberun/commit/0cf40c43b2b746527e9a12e5630aa90091468b66))
+
 ## [0.34.0](https://github.com/feliperun/faberun/compare/v0.33.2...v0.34.0) (2026-12-19)
 
 
