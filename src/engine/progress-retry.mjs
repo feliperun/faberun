@@ -7,8 +7,9 @@
  *
  * Measured 2026-12-19 on a downstream campaign: attempt 1 failed one test,
  * attempt 2 fixed it and failed another, the node exhausted its revisions,
- * and attempt 3 -- launched by hand with `resume --node` -- fixed that one. The operator's resume was the only thing between a converging node
- * and a dead one. The bonus is capped at one per node: the budget it extends
+ * and attempt 3 -- launched by hand with `resume --node` -- fixed that one.
+ * The operator's resume was the only thing between a converging node and a
+ * dead one. The bonus is capped at one per node: the budget it extends
  * is exactly `maxRevisions + 1`, never more, so a node that keeps trading one
  * failure for another still stops.
  */

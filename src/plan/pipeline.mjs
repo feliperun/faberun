@@ -505,9 +505,8 @@ async function runPlanningStages(options) {
   const openMajors = findings.filter((finding) => finding.severity === "major");
   const approved = openMajors.length === 0 && (approveBelow === "high" ? true : approveBelow === "none" ? false : highestRiskTier !== "high");
   const planPath = join(plansDir, "plan.json");
-  // The final bytes — status and approval included — are written first; the
-  // sidecar then covers exactly those bytes, and nothing rewrites the plan
-  // afterward. The written record is the plan.json the brief will read.
+  // The final bytes (status and approval included) are written first; the sidecar covers exactly
+  // those bytes and nothing rewrites the plan after. That record is the plan.json the brief reads.
   writeFrozenPlan(plansDir, /** @type {import("./freeze.mjs").FrozenPlan} */ (frozen), { status: "frozen", approved });
   if (!approved) {
     await campaignCli([
