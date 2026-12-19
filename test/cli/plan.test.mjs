@@ -491,6 +491,9 @@ test("a finding the next round's reviewer does not repeat is still open, and rea
   // "docs" objection the round-1 revise already answered.
   const secondRoundFindings = JSON.parse(readFileSync(join(cwd, ".faberun-plan", campaignId, "build", "findings-round-2.json"), "utf8"));
   assert.deepEqual(secondRoundFindings.map((/** @type {any} */ finding) => finding.id), ["F1"]);
+  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd, encoding: "utf8" });
+  assert.equal(status.status, 0);
+  assert.equal(status.stdout.includes(".faberun-plan"), false, "the scratch relay ignores itself, so a later preflight sees no dirty path");
   const stages = readPipelineStages(result.plansDir);
   assert.equal(stages.find((entry) => entry.stage === "revise" && entry.round === 1)?.carriedFindings, 1);
   assert.equal(stages.find((entry) => entry.stage === "review" && entry.round === 2)?.criticalCount, 1);
