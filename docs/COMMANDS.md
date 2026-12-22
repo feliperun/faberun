@@ -555,6 +555,30 @@ node src/cli.mjs bulk-read --question "Which symbols call runContract?" --paths 
 ```
 Related: `faberun models`, `faberun run`.
 
+## faberun check
+```text
+faberun check [--wait <value>] [--json]
+```
+Run by a worker, inside its attempt: the controller verifies the worker's
+current files with the node's own commands, outside the worker's sandbox, and
+prints each failure while the session that wrote the code is still open. The
+pass runs in a separate worktree, so nothing it leaves behind enters the
+worker's scope. A green check over the files the worker then reports is the
+attempt's verification and is not run again. The worker prompt names the
+command when the runtime writes its workspace and executes shell commands.
+
+| Flag | Value | Effect | Default |
+| --- | --- | --- | --- |
+| `--wait` | seconds | How long to wait before printing that the commands still run; calling again keeps waiting for the same pass. | `90` |
+| `--json` | none | Emit `{schemaVersion, status, text}` as one JSON line. | off |
+Reads and writes the mailbox directory `FABERUN_CHECK_DIR` names inside the
+attempt worktree; refuses anywhere else. Exits `0` when every command passed,
+`1` when one failed or the check was unavailable, and `3` while still running.
+```bash
+node src/cli.mjs check --wait 540
+```
+Related: `faberun run`.
+
 ## faberun contract
 ```text
 faberun contract <operation> <contract.json>

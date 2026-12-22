@@ -319,6 +319,18 @@ has a diff and from the run ref tip when it does not. See
 [operations.md](../skills/faberun/references/operations.md) and
 [workflow.md](../skills/faberun/references/workflow.md).
 
+## Worker check
+
+`faberun check`, called by a worker before it reports: the controller runs the
+node's verification on a separate worktree that holds the worker's files as they
+are at that moment, outside the worker's sandbox, and answers inside the same
+session. Neither the stall clock nor the node's timeout advances while the
+worker waits. The invariant: a check never replaces the controller's proof, it
+is that proof made early, so it is adopted only when it was green for the same
+commands on the same git tree the worker then reports. Both halves meet in a
+mailbox directory git ignores, inside the attempt worktree; see
+`src/engine/worker-check.mjs`.
+
 ## Seal
 
 The commit that turns an attempt's uncommitted edits into a durable object

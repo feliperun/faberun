@@ -3,7 +3,7 @@ import { gitArguments } from "../host/platform.mjs";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { RUNS_DIR_NAME, attemptWorktreePath, candidateWorktreePath, worktreeRoot } from "../run/paths.mjs";
+import { RUNS_DIR_NAME, attemptWorktreePath, candidateWorktreePath, checkWorktreePath, worktreeRoot } from "../run/paths.mjs";
 
 /** @typedef {import("../contract/index.mjs").NodeSnapshot} NodeSnapshot */
 
@@ -514,6 +514,25 @@ export function createCandidateWorktree({ repo, runDir, runId, ref = candidateRe
   const path = candidateWorktreePath(runDir, runId);
   mkdirSync(dirname(path), { recursive: true });
   runGit(["-C", repo, "worktree", "add", "--detach", path, ref]);
+  prepareWorktreeEnvironment(repo, path, runDir);
+  return path;
+}
+
+/**
+ * A detached worktree holding `tree`, the content an attempt had at one moment,
+ * on a commit nothing refers to. One a crashed controller left is replaced.
+ *
+ * @param {{repo: string, runDir: string, runId: string, nodeId: string, workspace: string, tree: string}} args
+ * @returns {string}
+ */
+export function createCheckWorktree({ repo, runDir, runId, nodeId, workspace, tree }) {
+  const path = checkWorktreePath(runDir, runId, nodeId);
+  removeWorktree(repo, path);
+  const commit = runGit([
+    "-C", workspace, "-c", "user.email=runner@example.test", "-c", "user.name=faberun",
+    "commit-tree", tree, "-p", "HEAD", "-m", `chore(faberun): check ${nodeId}`,
+  ]);
+  runGit(["-C", repo, "worktree", "add", "--detach", path, commit]);
   prepareWorktreeEnvironment(repo, path, runDir);
   return path;
 }

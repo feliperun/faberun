@@ -149,10 +149,11 @@ export function resolveWorkerResult(runDir, node, providerResult) {
  *
  * @param {string} prompt
  * @param {string} resultPath
- * @param {boolean} [writable]
+ * @param {{writable?: boolean, checkCommand?: string|null}} [options] `checkCommand`
+ *   is offered only to a worker that can run it and has something to verify
  * @returns {string}
  */
-export function workerProtocolPrompt(prompt, resultPath, writable = true) {
+export function workerProtocolPrompt(prompt, resultPath, { writable = true, checkCommand = null } = {}) {
   if (!writable) {
     return [
       prompt,
@@ -163,6 +164,7 @@ export function workerProtocolPrompt(prompt, resultPath, writable = true) {
   return [
     prompt,
     "Controller worker protocol:",
+    ...(checkCommand ? [`When the work is done and before you write the result, prove it: \`${checkCommand}\` has the controller run every command under Verification on your current files, outside your sandbox, and prints each failure. It waits up to 90 seconds (\`--wait 540\` if your shell tool allows a ten-minute call) and says when the commands are still running; run it again to keep waiting. Fix what it reports and check again. Report without it only if it answers that it is unavailable.`] : []),
     `Before your final response, write the required worker-result JSON object to this canonical result file: ${resultPath}`,
     "Your final provider message is redundant; the result file is the recovery source.",
   ].join("\n\n");

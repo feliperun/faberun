@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { modelsCommand } from "./harnesses/catalogue.mjs";
 import { bulkReadCommand } from "./engine/bulk-read.mjs";
+import { checkCommand } from "./cli/check.mjs";
 import { doctorCommand, environmentPreflight, notifyTransportCheck, reachableRuntimes, timeVerificationCommands } from "./host/preflight.mjs";
 import { findExecutable } from "./host/platform.mjs";
 import { packageName, packageVersion } from "./host/package.mjs";
@@ -114,6 +115,7 @@ export const COMMAND_OPTIONS = {
   doctor: { cwd: { type: "string" }, json: { type: "boolean" }, discover: { type: "boolean" }, env: { type: "boolean" } },
   models: { probe: { type: "boolean" }, json: { type: "boolean" } },
   "bulk-read": { question: { type: "string" }, paths: { type: "string", multiple: true }, json: { type: "boolean" } },
+  check: { wait: { type: "string" }, json: { type: "boolean" } },
   next: { cwd: { type: "string" }, json: { type: "boolean" } },
   update: { check: { type: "boolean" }, json: { type: "boolean" } },
   project: { from: { type: "string" } },
@@ -142,6 +144,9 @@ export const COMMAND_OPTIONS = {
   },
 };
 
+/** The commands that take no positional at all. */
+const NO_TARGET = new Set(["models", "bulk-read", "next", "update", "setup", "init", "migrate", "prune", "uninstall", "check"]);
+
 /**
  * Strict per-command parsing: unknown options, missing positionals, and extra
  * positionals are rejected. Flags are scoped to the commands that declare them.
@@ -161,21 +166,13 @@ function parseCli(argv, quiet = false) {
     return null;
   }
   if (parsed.positionals.length > 1) return null;
-  if (command === "models" && parsed.positionals.length !== 0) return null;
-  if (command === "bulk-read" && parsed.positionals.length !== 0) return null;
-  if (command === "next" && parsed.positionals.length !== 0) return null;
-  if (command === "update" && parsed.positionals.length !== 0) return null;
-  if (command === "setup" && parsed.positionals.length !== 0) return null;
-  if (command === "init" && parsed.positionals.length !== 0) return null;
-  if (command === "migrate" && parsed.positionals.length !== 0) return null;
-  if (command === "prune" && parsed.positionals.length !== 0) return null;
-  if (command === "uninstall" && parsed.positionals.length !== 0) return null;
+  if (NO_TARGET.has(command) && parsed.positionals.length !== 0) return null;
   // `plan --resolve <plan-dir>` (R9) takes no spec positional: everything a
   // fresh `plan` reads from it and its flags is already on the contested
   // plan.json the run it resumes wrote.
   if (command === "plan" && typeof parsed.values.resolve === "string" && parsed.values.resolve !== "") {
     if (parsed.positionals.length !== 0) return null;
-  } else if (command !== "doctor" && command !== "models" && command !== "bulk-read" && command !== "next" && command !== "update" && command !== "setup" && command !== "init" && command !== "migrate" && command !== "prune" && command !== "uninstall" && parsed.positionals.length !== 1) return null;
+  } else if (command !== "doctor" && !NO_TARGET.has(command) && parsed.positionals.length !== 1) return null;
   return {
     command,
     target: parsed.positionals[0],
@@ -334,6 +331,10 @@ async function main(argv) {
   }
   if (command === "bulk-read") {
     await bulkReadCommand({ question: values.question, paths: values.paths, json: values.json === true });
+    return;
+  }
+  if (command === "check") {
+    process.exitCode = await checkCommand({ wait: values.wait, json: values.json === true });
     return;
   }
   if (command === "next") {
