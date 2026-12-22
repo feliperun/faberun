@@ -218,3 +218,28 @@ export function attemptWorktreePath(runDir, runId, nodeId, attempt) {
 export function candidateWorktreePath(runDir, runId) {
   return join(worktreeRoot(runDir, runId), ".candidate");
 }
+
+/**
+ * The detached worktree a node's `faberun check` runs in; a node has at most
+ * one check at a time.
+ *
+ * @param {string} runDir
+ * @param {string} runId
+ * @param {string} nodeId
+ * @returns {string}
+ */
+export function checkWorktreePath(runDir, runId, nodeId) {
+  return join(worktreeRoot(runDir, runId), `.check-${nodeId}`);
+}
+
+/**
+ * The detached worktree a launch proves its base in, gone before the run
+ * directory exists.
+ *
+ * @param {string} runDir
+ * @param {string} runId
+ * @returns {string}
+ */
+export function baseWorktreePath(runDir, runId) {
+  return join(worktreeRoot(runDir, runId), ".base");
+}

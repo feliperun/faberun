@@ -4,7 +4,7 @@ import { syncAgentSignal } from "../repo/signal.mjs";
 import { PARKED, SETTLED, retryPrompt } from "./prompts.mjs";
 import {
   applyJudgeProtocolFailure,
-  applyJudgeRound,
+  settleStoredResult,
 } from "./review.mjs";
 import { CONTRACT_VERSION, PROTOCOL_SCHEMA_VERSION } from "../harnesses/index.mjs";
 import { routeRuntimeForState, routingBackoffActive } from "./failover.mjs";
@@ -43,8 +43,9 @@ import { operationNextState, providerReceipts, settleInvocation } from "../run/o
 import { appendUsageRecord, invocationCost, invocationUsage, recordInvocationUsage } from "../run/usage.mjs";
 import { captureNodeScopeBoundaries, checkWorkerScope, emptyScope } from "./scope.mjs";
 import { validateContractForLaunch } from "../campaign/chain.mjs";
-import { finalVerificationCommands, gateProofTimeoutMs, sharedVerificationCommands } from "../contract/final-verification.mjs";
-import { startJudge, startWorker } from "./dispatch.mjs";
+import { nodeBudgetBasisMs } from "./node-budget.mjs";
+import { serveWorkerChecks, stopWorkerChecks } from "./worker-check.mjs";
+import { startWorker } from "./dispatch.mjs";
 import { raiseNodeAttention } from "./settle.mjs";
 import { createSettlementOverlap } from "./settlement-overlap.mjs";
 import { HUMAN_STEP_ERROR_CODE, humanStepAttentionMessage } from "../contract/human-step.mjs";
@@ -79,53 +80,6 @@ import { runDirectory, runsRoot } from "../run/paths.mjs";
 /** @typedef {import("./lifecycle.mjs").InvocationProbe} InvocationProbe */
 /** @typedef {import("../contract/worker-result.mjs").WorkerResult} WorkerResult */
 /** @typedef {{runDir: string, states: Map<string, NodeSnapshot>, ok: boolean, error?: Error}} RunOutcome */
-
-/**
- * The wall-clock milliseconds one verification-command set may legitimately
- * occupy: each command's own `timeoutSec` repeated `repeat` times. The schema
- * already normalizes `timeoutSec` to 120 and `repeat` to 1, but a caller may
- * hand an un-normalized command, so both are defaulted here too.
- *
- * @param {import("../contract/index.mjs").VerificationCommand[]|undefined} commands
- * @returns {number}
- */
-export function verificationBudgetMs(commands) {
-  return (commands ?? []).reduce((total, command) => {
-    const timeoutSec = typeof command?.timeoutSec === "number" ? command.timeoutSec : 120;
-    const repeat = Number.isInteger(command?.repeat) && /** @type {number} */ (command.repeat) > 0 ? /** @type {number} */ (command.repeat) : 1;
-    return total + timeoutSec * repeat * 1_000;
-  }, 0);
-}
-
-/**
- * The budget a node is judged against, in milliseconds. It is the sum of every
- * bounded phase the node can legitimately occupy without a state transition:
- * its worker invocation (`timeoutSec`), its packet verification plus the
- * contract's `sharedVerification` and, when it is phase-terminal, the
- * contract's `finalVerification`, an integration candidate run of that same
- * set, and the bounded command proofs of its gate. A frozen node is one that
- * has been silent longer than this, not merely longer than the worker timeout,
- * because a legitimate verification can be minutes long and must not be
- * mistaken for a freeze.
- *
- * @param {ValidatedContract} contract
- * @param {ValidatedNode} node
- * @returns {number}
- */
-export function nodeBudgetBasisMs(contract, node) {
-  const defaultTimeoutMs = (node.timeoutSec ?? contract.timeoutSec ?? 60) * 1_000;
-  const sharedMs = verificationBudgetMs(sharedVerificationCommands(contract));
-  const packetMs = verificationBudgetMs(node.taskPacket?.verification);
-  const finalMs = verificationBudgetMs(finalVerificationCommands(contract, node));
-  // The controller runs the packet set (with the contract-level shared set) once
-  // after the worker and once against the integration candidate, and the
-  // finalVerification set with each.
-  const attemptMs = packetMs + sharedMs;
-  const candidateMs = attemptMs + finalMs;
-  const gateTimeoutMs = gateProofTimeoutMs(node, contract);
-  const commandProofs = (node.definitionOfDone ?? []).filter((item) => item.proof?.kind === "command").length;
-  return defaultTimeoutMs + attemptMs + candidateMs + commandProofs * gateTimeoutMs + finalMs;
-}
 
 /**
  * The loop invariant that keeps a controller from spinning: a node that says it
@@ -578,6 +532,7 @@ export async function driveRun(contract, runDir, states, campaign, lock, sourceI
         running.delete(nodeId);
         settlements.enqueue(nodeId, job, () => finalizeClosedJobs(contract, runDir, states, new Map([[nodeId, job]]), lock, campaign.path, running));
       }
+      serveWorkerChecks(contract, runDir, running, pendingSettlements, lock);
       await detectStalls(contract, running, async (job, status, error) => {
         const envelope = recordInvocationUsage(job);
         job.state.usage = invocationUsage(job.state);
@@ -679,8 +634,7 @@ export async function driveRun(contract, runDir, states, campaign, lock, sourceI
             // Counted twice while the judge job is live -- in `settling` and
             // in `running` -- which can only hold a sibling back.
             settlements.enqueue(node.id, { runtime: routed }, () =>
-              startJudge(contract, node, state, runDir, running, workerResult, lock, states, campaign.path)
-                .then((round) => applyJudgeRound(round, contract, node, state, runDir, running, lock, states, campaign.path, workerResult)));
+              settleStoredResult(contract, node, state, runDir, running, lock, states, campaign.path, workerResult));
             continue;
           }
           state.attempt += 1;
@@ -754,6 +708,7 @@ export async function driveRun(contract, runDir, states, campaign, lock, sourceI
     return { runDir, states, ok: false, error };
   } finally {
     clearInterval(statusTimer);
+    await stopWorkerChecks(runDir);
     process.removeListener("SIGINT", cancel);
     process.removeListener("SIGTERM", cancel);
     process.removeListener("SIGHUP", cancel);

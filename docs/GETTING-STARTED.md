@@ -147,8 +147,8 @@ Default judge runtime? [codex-gpt]
 ```
 
 - An empty answer keeps the shown default: every available harness, the
-  cheapest available runtime as worker, the strongest available runtime of a
-  different vendor as judge. When `$FABERUN_HOME/config.json` already exists,
+  cheapest available runtime as worker, and as judge the cheapest runtime of a
+  different vendor above the worker's tier. When `$FABERUN_HOME/config.json` already exists,
   the shown defaults are its recorded harnesses, worker and judge instead,
   narrowed to whatever discovery still reports available; a recorded choice
   discovery cannot find is dropped rather than kept.
@@ -236,8 +236,8 @@ faberun campaign init hello --cwd . --goal "Create hello.txt with the greeting"
 **2. Write the contract.** A complete, minimal one-node contract; save it as
 `contract.json` at the repository root. It omits `runtimes` and
 `runtimeDefaults`, so the controller composes them from discovery — the
-cheapest available runtime works, the strongest available runtime of a
-different vendor judges. Add a `runtimes` map and `runtimeDefaults` to pin a
+cheapest available runtime works, the cheapest one of a different vendor above
+its tier judges. Add a `runtimes` map and `runtimeDefaults` to pin a
 specific harness pair.
 
 <!-- walkthrough:contract -->

@@ -33,6 +33,7 @@ import { VERIFICATION_LIMITS, commandCheckpointIdentity, compactVerification, pa
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { processStartToken } from "../run/lock.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { holdingExclusive } from "./exclusive.mjs";
 import { runMutation } from "./mutation.mjs";
 import { emptyTestRun } from "./empty-test-run.mjs";
 import { SANDBOX_BLOCKED_WRITE } from "../contract/worker-result.mjs";
@@ -99,7 +100,7 @@ const VERIFICATION_ENV_BASE_NAMES = Object.freeze([
  * @param {VerificationCommand} command
  * @returns {Record<string, string>}
  */
-function verificationEnv(command) {
+export function verificationEnv(command) {
   const names = new Set([...(command.env ?? []), ...VERIFICATION_ENV_BASE_NAMES]);
   /** @type {Record<string, string>} */
   const env = {};
@@ -177,7 +178,7 @@ export function classifySandboxBlockedWrite({ text, workspace, mode }) {
  * @param {string} workspace
  * @returns {string|null}
  */
-function headTreeId(workspace) {
+export function headTreeId(workspace) {
   try {
     const result = boundedGitSync(["-C", workspace, "rev-parse", "HEAD^{tree}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     if (result.error || result.status !== 0) return null;
@@ -302,9 +303,9 @@ export async function runVerification(commands, baseCwd, options = {}) {
     const reused = identity
       ? servedCheckpoint(/** @type {string} */ (options.logDir), results.length + 1, identity)
       : null;
-    const result = reused ?? await (command.mutation
+    const result = reused ?? await holdingExclusive(command.exclusive, () => (command.mutation
       ? runMutationCommand(command, baseCwd, commandIndex, options)
-      : runRepeatedCommand(command, baseCwd, commandIndex, options));
+      : runRepeatedCommand(command, baseCwd, commandIndex, options)));
     results.push(result);
     if (options.logDir) {
       mkdirSync(options.logDir, { recursive: true });
@@ -476,6 +477,13 @@ function runCommand(command, baseCwd, commandCwd, attempt, signal, options, comm
       }
       finish(null, null, reason === "abort" ? new Error("verification command aborted") : null);
     };
+    // A command canceled while it waited for its turn is not started at all.
+    // Killing it right after the spawn was too late on Windows, where a child
+    // cannot be held before its first write (CI, 2026-12-22).
+    if (signal?.aborted) {
+      finish(null, null, new Error("verification command aborted"));
+      return;
+    }
     try {
       const cwd = resolveVerificationCwd(baseCwd, commandCwd);
       const startedAt = new Date().toISOString();

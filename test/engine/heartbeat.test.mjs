@@ -12,7 +12,7 @@ import {
   writeHeartbeat,
   heartbeatBreach,
 } from "../../src/engine/supervise.mjs";
-import { nodeBudgetBasisMs, verificationBudgetMs } from "../../src/engine/scheduler.mjs";
+import { nodeBudgetBasisMs, verificationBudgetMs } from "../../src/engine/node-budget.mjs";
 import { controllerStatus } from "../../src/report/render.mjs";
 import { runContract } from "../../src/engine/scheduler.mjs";
 import { lockPath, processStartToken } from "../../src/run/lock.mjs";

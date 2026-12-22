@@ -83,6 +83,10 @@ definitions of done. It is written as `contract.json`, checked by `validate` and
 a `packetHash`. The invariant: a contract is authored once, checked for a
 digest, and frozen; the stored copy is self-contained, and the runner validates
 the packet hash on load so an interrupted run resumes against the same graph.
+A contract whose `sharedVerification` is already red on the launch base is
+refused before the run exists, unless the command carries `redOnBase` with the
+reason. Only the operator changes a frozen contract, one stopped node at a time,
+through `resume --reauthor` or `resume --amend`, and the run keeps the record.
 See [contract.md](../skills/faberun/references/contract.md) and
 [COMMANDS.md](COMMANDS.md#validate).
 
@@ -241,14 +245,22 @@ failures never trigger failover. See
 [contract.md](../skills/faberun/references/contract.md) and
 [operations.md](../skills/faberun/references/operations.md).
 
+## Judge by risk
+
+An omitted judge follows the node's risk. A gate with `risk: "high"` gets the
+strongest runtime of another vendor, ahead of a weaker machine `judge`; use it
+for money, permissions, security and data that cannot be recovered. Any other
+gate gets the machine's `judge`, or the cheapest runtime above the worker's
+tier. A frozen plan sets it from the node's `riskTier`. A judge the contract
+names, or a `judges` list, is the author's choice and is not changed.
+
 ## Judge list (R18)
 
 A contract's `judges` (or, absent that, the machine config's own `judges`
 written by `faberun setup`) is a static, ordered list of runtime ids read only
 for a node whose judge is otherwise omitted (no `gate.runtime`, no
 `runtimeDefaults.judge`); either governs `composeAssignments`' choice outright,
-ahead of its own single `config.judge` preference and strongest-candidate
-default, and the contract's own list wins over the machine's. Once a list
+ahead of its own single `config.judge` preference and `judgeByRisk` default, and the contract's own list wins over the machine's. Once a list
 governs a node, its pick is final: `composeAssignments` never falls through to
 those other candidates, and an exhausted list (every entry skipped) blocks the
 node (`runtime_assignment_judge_unavailable`) rather than silently handing it a
@@ -296,6 +308,12 @@ than from a second provider call. See
 
 ## Concurrency per runtime
 
+Nodes with no path between them run together, each in its own worktree. What
+they still share is the machine, so a command that needs a port or a database
+to itself names it in `exclusive`, and commands naming the same one take turns
+within the run. `validate` warns about a `dependsOn` edge between two nodes
+that share no declared file.
+
 `maxParallel` bounds the run; a runtime's `maxConcurrent` bounds that runtime
 below it, and a runtime some node is waiting out a provider exhaustion on (a
 reset wait back to the same runtime) accepts no new dispatch until the wait
@@ -319,6 +337,18 @@ has a diff and from the run ref tip when it does not. See
 [operations.md](../skills/faberun/references/operations.md) and
 [workflow.md](../skills/faberun/references/workflow.md).
 
+## Worker check
+
+`faberun check`, called by a worker before it reports: the controller runs the
+node's verification on a separate worktree that holds the worker's files as they
+are at that moment, outside the worker's sandbox, and answers inside the same
+session. Neither the stall clock nor the node's timeout advances while the
+worker waits. The invariant: a check never replaces the controller's proof, it
+is that proof made early, so it is adopted only when it was green for the same
+commands on the same git tree the worker then reports. Both halves meet in a
+mailbox directory git ignores, inside the attempt worktree; see
+`src/engine/worker-check.mjs`.
+
 ## Seal
 
 The commit that turns an attempt's uncommitted edits into a durable object
@@ -334,11 +364,14 @@ from the sealed sha instead of starting over. See
 
 The per-run ref `refs/faberun/<run-id>/run` is the integration head. Integration
 builds a candidate on `refs/faberun/<run-id>/candidate` and
-`<home>/projects/<project>/runs/worktrees/<run-id>/.candidate`, where the node's
-verification runs once,
-except that a command the candidate failed but the attempt passed is retried
-once before the candidate is judged failed, since that disagreement is
-evidence about the two worktrees rather than about the work. A passing
+`<home>/projects/<project>/runs/worktrees/<run-id>/.candidate`. The node's
+verification runs there again only when it can say something new: a candidate
+with the git tree its attempt was just verified on is accepted on that proof
+(`provenByAttempt` in `integration.jsonl`), except on the node that closes the
+phase, whose clean worktree catches a file the work needs and git ignores. A
+command the candidate failed but the attempt passed is retried once before the
+candidate is judged failed, since that disagreement is evidence about the two
+worktrees rather than about the work. A passing
 candidate advances the run ref with a conditional `update-ref` and
 writes the node `done` with `integratedHead`; a failing candidate is removed and
 leaves the run ref untouched; a conflict parks the node `attention` with the

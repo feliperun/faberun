@@ -93,8 +93,8 @@ move keeps being answered from its legacy in-tree runs directory until
   context) for reporting only; no control path reads it. **`integration.jsonl`** is the serialized
   integration transaction log. **`events.jsonl`** is the append-only node
   transition record. **`notify.jsonl`** holds delivery receipts.
-- **`worktrees/`** holds every attempt worktree and the integration candidate
-  (`.candidate`). An installed root `node_modules` is symlinked into each one,
+- **`worktrees/`** holds every attempt worktree, the integration candidate
+  (`.candidate`) and, while a worker's check runs, its copy (`.check-<node>`). An installed root `node_modules` is symlinked into each one,
   never copied.
 - **`control/<campaign-id>/controller/`** is the immutable `git archive`
   snapshot the controller runs from, so workers editing `src/` cannot change

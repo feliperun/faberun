@@ -23,9 +23,10 @@ import {
 
 import { errorMessage, excerpt } from "../util.mjs";
 import { appendTransitionEvent, transition, writeNode } from "./state.mjs";
-import { startJudge } from "./dispatch.mjs";
+import { startJudge, startMechanicalGate } from "./dispatch.mjs";
 import { auxSpawnAdmission, recordAuxRefusal } from "./aux-admission.mjs";
-import { applyRejection, raiseNodeAttention, settleDone } from "./settle.mjs";
+import { applyRejection, applyVerificationFailure, raiseNodeAttention, settleDone } from "./settle.mjs";
+import { executeControllerVerification } from "./verify.mjs";
 
 /** @typedef {import("../contract/index.mjs").ValidatedContract} ValidatedContract */
 /** @typedef {import("../contract/index.mjs").ValidatedNode} ValidatedNode */
@@ -254,4 +255,34 @@ export async function applyJudgeRound(round, contract, node, state, runDir, runn
       gate: round.gate,
     });
   }
+}
+
+/**
+ * Settle a worker result that is already on disk, with no worker to run. The
+ * verification is run first when the node has none on record, which is a node
+ * whose commands were amended after they rejected it.
+ *
+ * @param {ValidatedContract} contract
+ * @param {ValidatedNode} node
+ * @param {NodeSnapshot} state
+ * @param {string} runDir
+ * @param {Map<string, Job>} running
+ * @param {LockHandle} lock
+ * @param {Map<string, NodeSnapshot>} states
+ * @param {string} campaignPath
+ * @param {unknown} workerResult
+ * @returns {Promise<void>}
+ */
+export async function settleStoredResult(contract, node, state, runDir, running, lock, states, campaignPath, workerResult) {
+  if (!state.verification) {
+    const verification = await executeControllerVerification(contract, runDir, node, state, lock);
+    if (!verification.passed) {
+      applyVerificationFailure(contract, node, state, runDir, running, lock, states, campaignPath);
+      return;
+    }
+  }
+  const round = node.gate.enabled
+    ? await startJudge(contract, node, state, runDir, running, workerResult, lock, states, campaignPath)
+    : await startMechanicalGate(contract, node, state);
+  await applyJudgeRound(round, contract, node, state, runDir, running, lock, states, campaignPath, workerResult);
 }

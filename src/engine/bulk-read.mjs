@@ -13,7 +13,7 @@ import { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DECLARED_MODEL_CATALOGUES, stableJsonDocument } from "../harnesses/catalogue.mjs";
-import { getHarness, normalizeProviderResult, providerCommand, resolvePermissionExecution } from "../harnesses/index.mjs";
+import { getHarness, normalizeProviderResult, providerCommand, runsShellCommands } from "../harnesses/index.mjs";
 import { appendUsageRecord, emptyUsage, priceUsage } from "../run/usage.mjs";
 import { errorMessage, fail } from "../util.mjs";
 import { findExecutable, spawnInvocation } from "../host/platform.mjs";
@@ -303,8 +303,7 @@ function accountDelegation(runtimeId, runtime, envelope, priced, observation) {
  * @returns {boolean}
  */
 export function workerCanDelegateReads(runtime, source = process.env) {
-  if (!resolvePermissionExecution(runtime).executes) return false;
-  if (runtime.tools && !runtime.tools.includes("Bash")) return false;
+  if (!runsShellCommands(runtime)) return false;
   const runtimeId = selectBulkReadRuntime(DISCOVERY_RUNTIME_DEFINITIONS, 0);
   if (!runtimeId) return false;
   const route = DISCOVERY_RUNTIME_DEFINITIONS[runtimeId];

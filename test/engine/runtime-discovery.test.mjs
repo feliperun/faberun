@@ -86,6 +86,28 @@ test("composes the cheapest worker and strongest cross-vendor judge only for omi
   assert.deepEqual(assignments.explicit, { worker: "strong", judge: "cheapJudge" });
 });
 
+test("an ordinary node gets the cheapest judge above its worker, a high-risk one the strongest", () => {
+  const contract = {
+    runtimes: {
+      worker: { vendor: "vendor-a", tier: 1, costRank: 1 },
+      peer: { vendor: "vendor-b", tier: 1, costRank: 1 },
+      middle: { vendor: "vendor-c", tier: 2, costRank: 2 },
+      top: { vendor: "vendor-c", tier: 3, costRank: 3 },
+    },
+    runtimeDefaults: {},
+    nodes: [
+      { id: "ordinary", gate: { enabled: true } },
+      { id: "payment", gate: { enabled: true, risk: /** @type {const} */ ("high") } },
+      { id: "topWorker", runtime: "top", gate: { enabled: true } },
+    ],
+  };
+  const available = { worker: ready, peer: ready, middle: ready, top: ready };
+  const judges = (/** @type {any} */ options) => Object.fromEntries(Object.entries(composeAssignments(contract, available, options)).map(([id, { judge }]) => [id, judge]));
+  assert.deepEqual(judges({}), { ordinary: "middle", payment: "top", topWorker: "worker" });
+  // The machine's own judge reviews the ordinary node, and yields to a stronger one on the high-risk node.
+  assert.deepEqual(judges({ config: userConfig([], "worker", "peer") }), { ordinary: "peer", payment: "top", topWorker: "peer" });
+});
+
 test("fails composition by name when no cross-vendor judge is available", () => {
   assert.throws(() => composeAssignments({
     runtimes: { worker: { vendor: "same", tier: 1, costRank: 1 } },

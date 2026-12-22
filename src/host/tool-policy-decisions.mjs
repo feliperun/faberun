@@ -51,6 +51,11 @@ export const DELEGATION_LINE_FLOOR = 350;
 /** The CLI this hook ships with: a worker's PATH may hold another version, or none. */
 const CLI_PATH = fileURLToPath(new URL("../../bin/faberun.mjs", import.meta.url));
 
+/** The shell words that run this CLI from inside a worker. @returns {string} */
+export function workerCliCommand() {
+  return [process.execPath, CLI_PATH].map(shellQuote).join(" ");
+}
+
 /** Bash commands that read a whole file by default. */
 const WHOLE_FILE_READERS = new Set(["cat", "less", "more"]);
 
@@ -271,8 +276,7 @@ function hasExplicitLimit(args) {
  */
 function readRetryHint(path, viaBash, delegate) {
   if (delegate && (countLines(path) ?? 0) >= DELEGATION_LINE_FLOOR) {
-    const command = [process.execPath, CLI_PATH].map(shellQuote).join(" ");
-    return `to understand it, ask about it instead of reading it in pieces: ${command} bulk-read --question "<question>" --paths ${shellQuote(path)}. Use the Read tool with an offset and limit only for lines you will edit or must quote exactly`;
+    return `to understand it, ask about it instead of reading it in pieces: ${workerCliCommand()} bulk-read --question "<question>" --paths ${shellQuote(path)}. Use the Read tool with an offset and limit only for lines you will edit or must quote exactly`;
   }
   return viaBash
     ? "rerun with an explicit limit (head -n, tail -n) or use the Read tool with an offset and limit"

@@ -8,7 +8,9 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { modelsCommand } from "./harnesses/catalogue.mjs";
+import { assertBaseVerified } from "./engine/base-proof.mjs";
 import { bulkReadCommand } from "./engine/bulk-read.mjs";
+import { checkCommand } from "./cli/check.mjs";
 import { doctorCommand, environmentPreflight, notifyTransportCheck, reachableRuntimes, timeVerificationCommands } from "./host/preflight.mjs";
 import { findExecutable } from "./host/platform.mjs";
 import { packageName, packageVersion } from "./host/package.mjs";
@@ -103,7 +105,7 @@ export function hasDetachedBootstrapNonce() {
 /** @type {Record<string, import("node:util").ParseArgsOptionsConfig>} */
 export const COMMAND_OPTIONS = {
   run: { detach: { type: "boolean" }, "base-ref": { type: "string" }, "fresh-preflight": { type: "boolean" }, supersede: { type: "string", multiple: true } },
-  resume: { detach: { type: "boolean" }, node: { type: "string" }, reconcile: { type: "string" }, answer: { type: "string" }, reauthor: { type: "string" }, "approve-below": { type: "string" }, "fresh-preflight": { type: "boolean" } },
+  resume: { detach: { type: "boolean" }, node: { type: "string" }, reconcile: { type: "string" }, answer: { type: "string" }, amend: { type: "string" }, reauthor: { type: "string" }, "approve-below": { type: "string" }, "fresh-preflight": { type: "boolean" } },
   supervise: { detach: { type: "boolean" }, interval: { type: "string" }, "keep-watching": { type: "boolean" } },
   cancel: {},
   preflight: { static: { type: "boolean" }, json: { type: "boolean" }, "time-verification": { type: "boolean" } },
@@ -114,6 +116,7 @@ export const COMMAND_OPTIONS = {
   doctor: { cwd: { type: "string" }, json: { type: "boolean" }, discover: { type: "boolean" }, env: { type: "boolean" } },
   models: { probe: { type: "boolean" }, json: { type: "boolean" } },
   "bulk-read": { question: { type: "string" }, paths: { type: "string", multiple: true }, json: { type: "boolean" } },
+  check: { wait: { type: "string" }, json: { type: "boolean" } },
   next: { cwd: { type: "string" }, json: { type: "boolean" } },
   update: { check: { type: "boolean" }, json: { type: "boolean" } },
   project: { from: { type: "string" } },
@@ -142,6 +145,9 @@ export const COMMAND_OPTIONS = {
   },
 };
 
+/** The commands that take no positional at all. */
+const NO_TARGET = new Set(["models", "bulk-read", "next", "update", "setup", "init", "migrate", "prune", "uninstall", "check"]);
+
 /**
  * Strict per-command parsing: unknown options, missing positionals, and extra
  * positionals are rejected. Flags are scoped to the commands that declare them.
@@ -161,21 +167,13 @@ function parseCli(argv, quiet = false) {
     return null;
   }
   if (parsed.positionals.length > 1) return null;
-  if (command === "models" && parsed.positionals.length !== 0) return null;
-  if (command === "bulk-read" && parsed.positionals.length !== 0) return null;
-  if (command === "next" && parsed.positionals.length !== 0) return null;
-  if (command === "update" && parsed.positionals.length !== 0) return null;
-  if (command === "setup" && parsed.positionals.length !== 0) return null;
-  if (command === "init" && parsed.positionals.length !== 0) return null;
-  if (command === "migrate" && parsed.positionals.length !== 0) return null;
-  if (command === "prune" && parsed.positionals.length !== 0) return null;
-  if (command === "uninstall" && parsed.positionals.length !== 0) return null;
+  if (NO_TARGET.has(command) && parsed.positionals.length !== 0) return null;
   // `plan --resolve <plan-dir>` (R9) takes no spec positional: everything a
   // fresh `plan` reads from it and its flags is already on the contested
   // plan.json the run it resumes wrote.
   if (command === "plan" && typeof parsed.values.resolve === "string" && parsed.values.resolve !== "") {
     if (parsed.positionals.length !== 0) return null;
-  } else if (command !== "doctor" && command !== "models" && command !== "bulk-read" && command !== "next" && command !== "update" && command !== "setup" && command !== "init" && command !== "migrate" && command !== "prune" && command !== "uninstall" && parsed.positionals.length !== 1) return null;
+  } else if (command !== "doctor" && !NO_TARGET.has(command) && parsed.positionals.length !== 1) return null;
   return {
     command,
     target: parsed.positionals[0],
@@ -191,12 +189,13 @@ function parseCli(argv, quiet = false) {
  * overrides that threshold exactly as `plan`'s flag of the same name does.
  *
  * @param {Record<string, unknown>} values
- * @returns {{node?: string, reconcile?: string, answer?: {node: string, path: string}, reauthor?: {node: string, discover: (context: {round: number, node: import("./contract/index.mjs").ValidatedNode, state: NodeSnapshot, missingContext: string[], findings: string[]}) => import("./contract/scope-findings.mjs").ReauthorAdditions, approveBelow?: string}}}
+ * @returns {{node?: string, reconcile?: string, answer?: {node: string, path: string}, amend?: {node: string, path: string}, reauthor?: {node: string, discover: (context: {round: number, node: import("./contract/index.mjs").ValidatedNode, state: NodeSnapshot, missingContext: string[], findings: string[]}) => import("./contract/scope-findings.mjs").ReauthorAdditions, approveBelow?: string}}}
  */
 export function resumeOptionsOf(values) {
   const node = typeof values.node === "string" && values.node ? values.node : undefined;
   const reconcile = typeof values.reconcile === "string" && values.reconcile ? values.reconcile : undefined;
-  const answer = answerOf(values.answer);
+  const answer = nodeFileOf(values.answer, "--answer");
+  const amend = nodeFileOf(values.amend, "--amend");
   // `--node` and `--answer` both select the retry closure; two different
   // targets is a contradiction, not a union, so it is refused before anything
   // is spawned or locked.
@@ -224,7 +223,7 @@ export function resumeOptionsOf(values) {
   const reauthorOptions = reauthor
     ? { node: reauthor, discover: discoverReauthorAdditions, ...(approveBelow === undefined ? {} : { approveBelow }) }
     : undefined;
-  return { node, reconcile, answer, ...(reauthorOptions === undefined ? {} : { reauthor: reauthorOptions }) };
+  return { node, reconcile, answer, ...(amend === undefined ? {} : { amend }), ...(reauthorOptions === undefined ? {} : { reauthor: reauthorOptions }) };
 }
 
 /** The approval thresholds `reauthorApproved` accepts, mirroring the planning pipeline's set. */
@@ -248,22 +247,23 @@ export function discoverReauthorAdditions({ missingContext }) {
 }
 
 /**
- * `--answer <node-id>=<path>`, split on the first `=`. A malformed value —
+ * `--answer` and `--amend` `<node-id>=<path>`, split on the first `=`. A malformed value —
  * no `=`, an empty node id, or an empty path — is refused before anything is
  * spawned.
  *
  * @param {unknown} value
+ * @param {string} flag
  * @returns {{node: string, path: string}|undefined}
  */
-function answerOf(value) {
+function nodeFileOf(value, flag) {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value) throw new Error("--answer must be <node-id>=<path>");
+  if (typeof value !== "string" || !value) throw new Error(`${flag} must be <node-id>=<path>`);
   const eq = value.indexOf("=");
-  if (eq < 0) throw new Error("--answer must be <node-id>=<path>");
+  if (eq < 0) throw new Error(`${flag} must be <node-id>=<path>`);
   const node = value.slice(0, eq);
   const path = value.slice(eq + 1);
-  if (!node) throw new Error("--answer node id must not be empty");
-  if (!path) throw new Error("--answer path must not be empty");
+  if (!node) throw new Error(`${flag} node id must not be empty`);
+  if (!path) throw new Error(`${flag} path must not be empty`);
   return { node, path };
 }
 
@@ -334,6 +334,10 @@ async function main(argv) {
   }
   if (command === "bulk-read") {
     await bulkReadCommand({ question: values.question, paths: values.paths, json: values.json === true });
+    return;
+  }
+  if (command === "check") {
+    process.exitCode = await checkCommand({ wait: values.wait, json: values.json === true });
     return;
   }
   if (command === "next") {
@@ -442,6 +446,9 @@ async function main(argv) {
     if (!hasDetachedBootstrapNonce()) {
       const pruned = pruneIntegratedRunWorktrees(contract.cwd, runsRoot(contract.cwd));
       if (pruned.length) process.stdout.write(`${prunedLine(pruned)}\n`);
+      // Here and not in the controller: a detached one would hold its launcher
+      // past the bootstrap wait, and would refuse after the run exists.
+      if (!existsSync(runDir)) await assertBaseVerified(contract, baseRef);
     }
     if (values.detach === true) {
       if (existsSync(runDir)) throw new Error(`run already exists: ${runDir}`);
@@ -471,6 +478,7 @@ async function main(argv) {
         ...(resumeOptions.node ? ["--node", resumeOptions.node] : []),
         ...(resumeOptions.reconcile ? ["--reconcile", resumeOptions.reconcile] : []),
         ...(resumeOptions.answer ? ["--answer", `${resumeOptions.answer.node}=${resumeOptions.answer.path}`] : []),
+        ...(resumeOptions.amend ? ["--amend", `${resumeOptions.amend.node}=${resumeOptions.amend.path}`] : []),
         ...(resumeOptions.reauthor ? ["--reauthor", resumeOptions.reauthor.node] : []),
         ...(resumeOptions.reauthor?.approveBelow ? ["--approve-below", resumeOptions.reauthor.approveBelow] : []),
         ...(values["fresh-preflight"] === true ? ["--fresh-preflight"] : []),

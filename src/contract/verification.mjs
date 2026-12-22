@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { boundedUtf8, fail, isContained, tailText } from "../util.mjs";
+import { requireId } from "./assert.mjs";
 import { commandFailureExcerpt, FAILURE_EXCERPT_BYTES } from "./failure-excerpt.mjs";
 
 export const VERIFICATION_LIMITS = Object.freeze({
@@ -72,7 +73,13 @@ export const MUTATION_TIERS = Object.freeze({
  * them — nothing could tell that the other copies had stopped agreeing,
  * because nothing recorded that they were copies of one claim.
  *
- * @typedef {{argv: string[], cwd?: string, timeoutSec?: number, repeat?: number, env?: string[], mutation?: {tier: MutationTier}, requirementId?: string}} VerificationCommand
+ * `redOnBase` is the author's reason why a shared command fails before any node
+ * ran, which is what lets a launch past it (`engine/base-proof.mjs`).
+ *
+ * `exclusive` names what the command cannot share with another node's command
+ * running at the same time, a port or a database (`engine/exclusive.mjs`).
+ *
+ * @typedef {{argv: string[], cwd?: string, timeoutSec?: number, repeat?: number, env?: string[], mutation?: {tier: MutationTier}, requirementId?: string, redOnBase?: string, exclusive?: string}} VerificationCommand
  */
 
 /**
@@ -155,7 +162,7 @@ export function validateVerificationCommands(commands, label = "verification") {
 function validateVerificationCommand(command, label = "verification command") {
   if (!command || typeof command !== "object" || Array.isArray(command)) throw new TypeError(`${label} must be an argv command object`);
   const record = /** @type {Record<string, unknown>} */ (command);
-  const allowed = new Set(["argv", "cwd", "timeoutSec", "repeat", "env", "mutation", "requirementId"]);
+  const allowed = new Set(["argv", "cwd", "timeoutSec", "repeat", "env", "mutation", "requirementId", "redOnBase", "exclusive"]);
   for (const key of Object.keys(record)) if (!allowed.has(key)) throw new TypeError(`${label} has unexpected field ${key}`);
   if (!Array.isArray(record.argv) || record.argv.length === 0 || record.argv.length > 64 || record.argv.some((item) => typeof item !== "string" || !item.trim() || Buffer.byteLength(item, "utf8") > 8 * 1024)) {
     throw new TypeError(`${label}.argv must be a non-empty array of strings`);
@@ -197,11 +204,18 @@ function validateVerificationCommand(command, label = "verification command") {
     && (typeof record.requirementId !== "string" || !record.requirementId.trim() || Buffer.byteLength(record.requirementId, "utf8") > 128)) {
     throw new TypeError(`${label}.requirementId must be a requirement id of at most 128 bytes`);
   }
+  if (record.redOnBase !== undefined
+    && (typeof record.redOnBase !== "string" || !record.redOnBase.trim() || Buffer.byteLength(record.redOnBase, "utf8") > 512)) {
+    throw new TypeError(`${label}.redOnBase must be the reason the command fails on the base, at most 512 bytes`);
+  }
+  if (record.exclusive !== undefined) requireId(record.exclusive, `${label}.exclusive`);
   /** @type {VerificationCommand} */
   const normalized = { argv: [.../** @type {string[]} */ (record.argv)], timeoutSec, repeat, env: [.../** @type {string[]} */ (env)] };
   if (record.cwd !== undefined) normalized.cwd = /** @type {string} */ (record.cwd);
   if (mutation !== undefined) normalized.mutation = mutation;
   if (record.requirementId !== undefined) normalized.requirementId = /** @type {string} */ (record.requirementId);
+  if (record.redOnBase !== undefined) normalized.redOnBase = /** @type {string} */ (record.redOnBase);
+  if (record.exclusive !== undefined) normalized.exclusive = /** @type {string} */ (record.exclusive);
   return normalized;
 }
 

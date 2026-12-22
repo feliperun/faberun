@@ -603,7 +603,7 @@ test("runtimeAssignments records the applied strategy and reason on every assign
   assert.equal(composed.assignments.build.worker, "luna");
   assert.equal(composed.assignments.build.judge, "spare");
   assert.equal(composed.decisions.build.judge.strategy, "priority");
-  assert.equal(composed.decisions.build.judge.reason, "discovery: strongest available runtime");
+  assert.equal(composed.decisions.build.judge.reason, "discovery: judge above the worker's tier");
 });
 
 const RECOVERED_UNTIL = "2026-09-04T12:00:00.000Z";

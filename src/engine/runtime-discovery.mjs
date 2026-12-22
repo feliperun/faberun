@@ -10,7 +10,7 @@ export { exhaustedUntilOf, normalizeProviderAvailability } from "../harnesses/in
 
 /** @typedef {import("../contract/index.mjs").ValidatedContract} ValidatedContract */
 /** @typedef {{harness?: string, model?: string, vendor: string, tier?: number|string, costRank?: number, [key: string]: unknown}} RuntimeLike */
-/** @typedef {{runtimes: Record<string, RuntimeLike>, runtimeDefaults?: {worker?: string, judge?: string}, judgeIndependence?: string, nodes?: {id: string, runtime?: string, gate: {enabled: boolean, runtime?: string}}[]}} RuntimeContract */
+/** @typedef {{runtimes: Record<string, RuntimeLike>, runtimeDefaults?: {worker?: string, judge?: string}, judgeIndependence?: string, nodes?: {id: string, runtime?: string, gate: {enabled: boolean, runtime?: string, risk?: "high"}}[]}} RuntimeContract */
 /**
  * One runtime's catalogue record: what the harness de facto reported, and
  * when. An unobservable datum is null -- never zero and never full allowance,
@@ -51,7 +51,7 @@ export { exhaustedUntilOf, normalizeProviderAvailability } from "../harnesses/in
  *
  * Declaration order is the tie-break `composeAssignments` applies inside a
  * tier, so the cheap harnesses lead: the first available tier-1 entry works
- * and the strongest available entry of another vendor judges.
+ * and `judgeByRisk` picks the entry of another vendor that judges.
  *
  * @type {Readonly<Record<string, DiscoveryRuntime>>}
  */
@@ -184,7 +184,7 @@ export function availableCandidates(runtimes, availability = {}) {
  * the cross-vendor judge rule still applies.
  *
  * `options.listJudge` (R18) is asked for an omitted judge before the single
- * `config.judge` preference and the strongest-candidate default: it is the
+ * `config.judge` preference and the `judgeByRisk` default: it is the
  * caller's own ordered-list selection (`engine/judge-list.mjs`), kept out of
  * this module so a list pick's refusal- and usage-window reads never import a
  * `run/` consumer of this very function back into a cycle. Returning
@@ -223,7 +223,7 @@ export function composeAssignments(contract, availability = {}, options = {}) {
     // R18: once a list governs this node (`judgeListPick` is not
     // `undefined`), its pick is final -- a string is used as-is, and `null`
     // (every entry skipped) must not fall through to
-    // `preferredJudge`/`strongest` below, or the node would land on a judge
+    // `preferredJudge`/`judgeByRisk` below, or the node would land on a judge
     // outside the declared list and the skip evidence `listJudge` already
     // recorded would go unused. The thrown error itself names every skipped
     // entry and why: this is the only trace of the list an operator reading
@@ -236,17 +236,21 @@ export function composeAssignments(contract, availability = {}, options = {}) {
     }
     // R20: in same-vendor mode a judge of the worker's own provider is
     // admissible when it is another model at an equal or higher declared tier;
-    // the strongest such candidate is the default only when no other vendor has one.
+    // such a candidate is the default only when no other vendor has one.
     // R36: a contract that declares no mode inherits the machine config's, and
     // the effective mode is recorded on the assignment so the launch decision
     // survives in the run snapshot.
     const judgeIndependence = effectiveJudgeIndependence(contract, config);
     const sameVendorMode = judgeIndependence === SAME_VENDOR_REVIEW_MODE;
-    const judge = declaredJudge
-      ?? judgeListPick?.chosen
-      ?? (preferredJudge && effectiveProvider(preferredJudge.runtime) !== workerProvider ? preferredJudge.id : undefined)
-      ?? strongest(candidates, workerProvider)?.id
-      ?? (sameVendorMode ? strongest(candidates.filter(({ id, runtime }) => id !== worker && isTierAdmissible(workerRuntime, runtime)), undefined)?.id : undefined);
+    const highRisk = node.gate.risk === "high";
+    const otherVendors = candidates.filter(({ runtime }) => effectiveProvider(runtime) !== workerProvider);
+    const composedJudge = judgeByRisk(otherVendors, workerRuntime, highRisk)
+      ?? (sameVendorMode ? judgeByRisk(candidates.filter(({ id, runtime }) => id !== worker && isTierAdmissible(workerRuntime, runtime)), workerRuntime, highRisk) : null);
+    // The machine's one judge is what the operator reviews with every day; a
+    // high-risk node still gets a stronger one when there is one.
+    const preferred = preferredJudge && effectiveProvider(preferredJudge.runtime) !== workerProvider
+      && !(highRisk && composedJudge && tierOrder(composedJudge.runtime) > tierOrder(preferredJudge.runtime)) ? preferredJudge.id : undefined;
+    const judge = declaredJudge ?? judgeListPick?.chosen ?? preferred ?? composedJudge?.id;
     if (node.gate.enabled && (!judge || !contract.runtimes[judge])) {
       throw new Error(`runtime_assignment_judge_unavailable: no available cross-vendor judge for node ${node.id} and worker ${worker}`);
     }
@@ -336,19 +340,26 @@ export function cheapest(candidates) {
 }
 
 /**
- * The strongest available candidate of a vendor other than `vendor`: highest
- * tier, then highest cost rank, then declaration order. Exported alongside
- * `cheapest` for `setup`'s cross-vendor judge default.
+ * The default judge among candidates the caller already cleared to review this
+ * worker. A high-risk node gets the strongest. Any other gets the cheapest one
+ * of a higher tier than the worker, and the strongest when none is higher.
+ * Measured 2026-12-21 on a downstream campaign, with the same worker: 4 of 40
+ * first attempts accepted with mostly the strongest judge, 19 of 39 with a
+ * middle one on part of the nodes. The nodes were not equally hard, so this
+ * shows the middle one is usable, not that it judges better.
+ *
+ * Exported so a plan and `setup` suggest the judge a contract would get.
  *
  * @param {RuntimeCandidate[]} candidates
- * @param {string|undefined} vendor
+ * @param {RuntimeLike} worker
+ * @param {boolean} highRisk
  * @returns {RuntimeCandidate|null}
  */
-export function strongest(candidates, vendor) {
-  return [...candidates].filter(({ runtime }) => effectiveProvider(runtime) !== vendor)
-    .sort((left, right) => tierOrder(right.runtime) - tierOrder(left.runtime)
-      || runtimeOrder(right.runtime) - runtimeOrder(left.runtime)
-      || left.order - right.order).at(0) ?? null;
+export function judgeByRisk(candidates, worker, highRisk) {
+  const higher = highRisk ? [] : candidates.filter(({ runtime }) => tierOrder(runtime) > tierOrder(worker));
+  return cheapest(higher) ?? [...candidates].sort((left, right) => tierOrder(right.runtime) - tierOrder(left.runtime)
+    || runtimeOrder(right.runtime) - runtimeOrder(left.runtime)
+    || left.order - right.order).at(0) ?? null;
 }
 
 /** @param {RuntimeLike} runtime @returns {number} */

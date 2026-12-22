@@ -340,7 +340,7 @@ test("done-when 9: a persisted contract keeps a vendor label a later rule refuse
  */
 const MOCK_FS_NAMES = [
   "accessSync", "appendFileSync", "chmodSync", "closeSync", "existsSync", "fstatSync", "fsyncSync",
-  "ftruncateSync", "linkSync", "lstatSync", "mkdirSync", "mkdtempSync", "openSync", "readdirSync",
+  "copyFileSync", "ftruncateSync", "linkSync", "lstatSync", "mkdirSync", "mkdtempSync", "openSync", "readdirSync",
   "readFileSync", "readlinkSync", "readSync", "realpathSync", "renameSync", "rmSync", "statSync",
   "symlinkSync", "unlinkSync", "writeFileSync", "writeSync",
 ];

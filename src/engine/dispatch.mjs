@@ -39,6 +39,8 @@ import { emptyScope, persistedScopeBoundary, workerScope } from "./scope.mjs";
 import { hasOperationIntent, hasOperationSettlement, operationNeedsRecovery, operationNextState, persistInvocationIntent, providerReceipts, settleInvocation } from "../run/operations.mjs";
 import { invocationCost, invocationUsage, priceUsage } from "../run/usage.mjs";
 import { workerCanDelegateReads } from "./bulk-read.mjs";
+import { openCheckMailbox } from "./worker-check.mjs";
+import { workerCliCommand } from "../host/tool-policy-decisions.mjs";
 import { logPaths, startProcess } from "./process.mjs";
 import { readBoundedTail } from "./transcript.mjs";
 import { mkdirSync, statSync } from "node:fs";
@@ -317,6 +319,7 @@ export function startWorker(contract, node, state, runDir, running, prompt, lock
   // make sure the directory exists before the provider is asked to.
   const resultPath = attemptWorkerResultPath(runDir, node.id, workspace);
   mkdirSync(dirname(resultPath), { recursive: true });
+  const mailbox = openCheckMailbox(contract, node, runtime, workspace);
   // The resolved worker's sandbox is a dispatch-time fact, not a packet one,
   // and the previous-attempt section has to survive on a retried attempt.
   // Both go through the shared assembly: stable instructions (packet prompt,
@@ -324,7 +327,7 @@ export function startWorker(contract, node, state, runDir, running, prompt, lock
   // is lifted out of a base that already carries one and re-appended last.
   const effectivePrompt = assembleDispatchPrompt(phasePlan.prompt, {
     sandbox: (ordered) => appendSandboxNotice(ordered, runtime),
-    protocol: (ordered) => workerProtocolPrompt(ordered, resultPath, writesWorkspace(runtime)),
+    protocol: (ordered) => workerProtocolPrompt(ordered, resultPath, { writable: writesWorkspace(runtime), checkCommand: mailbox && `${workerCliCommand()} check` }),
     section: state.previousAttempt,
   });
   const paths = logPaths(runDir, node.id, "worker", state.attempt);
@@ -390,7 +393,7 @@ export function startWorker(contract, node, state, runDir, running, prompt, lock
         toolPolicy: workerToolPolicy(runtime, node, workspace),
         // The pair a `bulk-read` delegation inside the worker accounts itself
         // against; providerCommand merges it into the spawned environment.
-        env: { FABERUN_RUN_DIR: runDir, FABERUN_NODE_ID: node.id },
+        env: { FABERUN_RUN_DIR: runDir, FABERUN_NODE_ID: node.id, ...(mailbox ? { FABERUN_CHECK_DIR: mailbox } : {}) },
       }),
       onInvocation: (invocation, currentJob) => {
         stampInvocation(invocation, contract, node, runtime, state, runDir, "worker", phasePlan.mode, phasePlan.continuationId);

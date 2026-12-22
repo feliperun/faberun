@@ -281,7 +281,27 @@ export function renderPreviousAttemptSection(state) {
   if (unexpected.length) parts.push(`Scope findings (paths outside the declared boundary): ${unexpected.map((path) => bounded(path, 256)).join(", ")}`);
   const reverted = state.revertedPaths ?? [];
   if (reverted.length) parts.push(`Reverted outside this node's write scope: ${reverted.map((path) => bounded(path, 256)).join(", ")}. Writing them again ends the node; if the task needs them, return blocked_context naming them.`);
-  const commands = state.verification?.commands ?? [];
+  parts.push(...failedCommandLines(state.verification?.commands ?? []));
+  const answer = mostRecentOperatorAnswer(state);
+  if (parts.length === 1 && answer === null) return null;
+  const evidence = boundSection([`## ${PREVIOUS_ATTEMPT_HEADING}`, "", ...parts].join("\n"));
+  // The answer was bounded where it was accepted (OPERATOR_ANSWER_MAX_BYTES),
+  // so it is carried whole, after the evidence and outside its budget.
+  // Measured 2026-09-28: bounded here at 1 KiB inside an 8 KiB section, an
+  // answer the engine had accepted and recorded reached the worker cut short.
+  return answer === null ? evidence : `${evidence}\n${OPERATOR_ANSWER_HEADING}:\n${answer}`;
+}
+
+/**
+ * What a worker is told about a red pass: each failing command with its
+ * excerpt and exit code, then the long ones that were not run because of it.
+ *
+ * @param {import("../contract/verification.mjs").VerificationCommandResult[]} commands
+ * @returns {string[]}
+ */
+export function failedCommandLines(commands) {
+  /** @type {string[]} */
+  const parts = [];
   const failing = commands.filter((command) => !command.passed && !command.skipped);
   if (failing.length) {
     parts.push("Failing verification:");
@@ -298,14 +318,7 @@ export function renderPreviousAttemptSection(state) {
   if (skipped.length) {
     parts.push(`Skipped after an earlier failure (declared over ${VERIFICATION_LIMITS.skipAfterFailureAboveSec}s; they run once the failures above are fixed): ${skipped.map((command) => command.argv.join(" ")).join("; ")}`);
   }
-  const answer = mostRecentOperatorAnswer(state);
-  if (parts.length === 1 && answer === null) return null;
-  const evidence = boundSection([`## ${PREVIOUS_ATTEMPT_HEADING}`, "", ...parts].join("\n"));
-  // The answer was bounded where it was accepted (OPERATOR_ANSWER_MAX_BYTES),
-  // so it is carried whole, after the evidence and outside its budget.
-  // Measured 2026-09-28: bounded here at 1 KiB inside an 8 KiB section, an
-  // answer the engine had accepted and recorded reached the worker cut short.
-  return answer === null ? evidence : `${evidence}\n${OPERATOR_ANSWER_HEADING}:\n${answer}`;
+  return parts;
 }
 
 /**

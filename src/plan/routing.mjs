@@ -12,7 +12,7 @@
  */
 
 import { ROUTING_STRATEGIES } from "../contract/runtime.mjs";
-import { cheapest, isRuntimeAvailable, strongest } from "../engine/runtime-discovery.mjs";
+import { cheapest, isRuntimeAvailable, judgeByRisk } from "../engine/runtime-discovery.mjs";
 import { effectiveProvider } from "../contract/provider.mjs";
 import { SAME_VENDOR_REVIEW_MODE, sameVendorTierRefusal } from "../contract/judge-independence.mjs";
 
@@ -77,13 +77,13 @@ export function resolveRuntimes(nodes, config, options = {}) {
 
   for (const node of nodes) {
     const override = overrides[node.id] ?? {};
-    const worker = resolveRole(node, "worker", { runtimes, availability, runtimeDefaults, table, override, judgeBar: NO_BAR, previousId: previous[node.id]?.worker });
+    const worker = resolveRole(node, "worker", { runtimes, availability, runtimeDefaults, table, override, judgeBar: NO_BAR, workerId: null, previousId: previous[node.id]?.worker });
     if (worker.runtimeId === null) unmet.push({ nodeId: node.id, role: "worker", rule: worker.rule });
     // The judge's bar follows the worker runtime that was actually chosen,
     // never the row that named it — a worker unmet leaves nothing to
     // conflict with, so the judge resolves without restriction.
     const judgeBar = worker.runtimeId ? judgeBarFor(worker.runtimeId, runtimes, judgeIndependence) : NO_BAR;
-    const judge = resolveRole(node, "judge", { runtimes, availability, runtimeDefaults, table, override, judgeBar, previousId: previous[node.id]?.judge });
+    const judge = resolveRole(node, "judge", { runtimes, availability, runtimeDefaults, table, override, judgeBar, workerId: worker.runtimeId, previousId: previous[node.id]?.judge });
     if (judge.runtimeId === null) unmet.push({ nodeId: node.id, role: "judge", rule: judge.rule });
     assignments[node.id] = {
       worker: worker.runtimeId,
@@ -118,11 +118,11 @@ const NO_BAR = () => null;
  *
  * @param {RoutingNode} node
  * @param {"worker"|"judge"} role
- * @param {{runtimes: Record<string, RoutingRuntime>, availability: Record<string, RoutingAvailability>, runtimeDefaults: RoutingRoleMap, table: RoutingRule[], override: RoutingRoleMap, judgeBar: JudgeBar, previousId: string|undefined}} context
+ * @param {{runtimes: Record<string, RoutingRuntime>, availability: Record<string, RoutingAvailability>, runtimeDefaults: RoutingRoleMap, table: RoutingRule[], override: RoutingRoleMap, judgeBar: JudgeBar, workerId: string|null, previousId: string|undefined}} context
  * @returns {{runtimeId: string|null, rule: string, strategy: AppliedStrategy|null, reason: string}}
  */
 function resolveRole(node, role, context) {
-  const { runtimes, availability, runtimeDefaults, table, override, judgeBar, previousId } = context;
+  const { runtimes, availability, runtimeDefaults, table, override, judgeBar, workerId, previousId } = context;
 
   if (override[role] !== undefined) {
     const id = override[role];
@@ -155,12 +155,12 @@ function resolveRole(node, role, context) {
 
   const discovered = role === "worker"
     ? cheapestAvailable(runtimes, availability, judgeBar)
-    : strongestAvailable(runtimes, availability, judgeBar);
+    : judgeAvailable(node, workerId, runtimes, availability, judgeBar);
   return {
     runtimeId: discovered,
     rule: "discovery",
     strategy: role === "worker" ? "cost" : "priority",
-    reason: role === "worker" ? "discovery: cheapest available runtime" : "discovery: strongest available runtime",
+    reason: role === "worker" ? "discovery: cheapest available runtime" : `discovery: ${node.riskTier === "high" ? "strongest available judge, for a high-risk node" : "judge above the worker's tier"}`,
   };
 }
 
@@ -329,16 +329,19 @@ function cheapestAvailable(runtimes, availability, judgeBar) {
 
 /**
  * The plain discovery default for a judge: `runtime-discovery.mjs`'s own
- * strongest-first ranking, over candidates already filtered to exclude the
- * worker's vendor and fallback-chain vendors — `strongest`'s own single-vendor
- * exclusion is passed the empty string, no runtime's actual vendor label, so
- * it is a no-op on top of the filtering already done here.
+ * `judgeByRisk`, over candidates already filtered to exclude the worker's
+ * vendor and fallback-chain vendors. With no worker to compare against, only
+ * the strongest is a safe answer.
  *
+ * @param {RoutingNode} node
+ * @param {string|null} workerId
  * @param {Record<string, RoutingRuntime>} runtimes
  * @param {Record<string, RoutingAvailability>} availability
  * @param {JudgeBar} judgeBar
  * @returns {string|null}
  */
-function strongestAvailable(runtimes, availability, judgeBar) {
-  return strongest(candidateEntries(runtimes, availability, judgeBar), "")?.id ?? null;
+function judgeAvailable(node, workerId, runtimes, availability, judgeBar) {
+  const candidates = candidateEntries(runtimes, availability, judgeBar);
+  const worker = workerId === null ? undefined : runtimes[workerId];
+  return judgeByRisk(candidates, worker ?? { vendor: "" }, !worker || node.riskTier === "high")?.id ?? null;
 }

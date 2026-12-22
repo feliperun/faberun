@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { CONTRACT_VERSION, PROTOCOL_SCHEMA_VERSION, validateContract } from "../../src/contract/index.mjs";
 import { renderStatus, renderStatusJson } from "../../src/report/render.mjs";
-import { verificationProgress } from "../../src/engine/verify.mjs";
+import { verificationProgress } from "../../src/engine/verification-pass.mjs";
 import { fixture, packet, writeContract } from "../helpers.mjs";
 import { runDirectory } from "../../src/run/paths.mjs";
 

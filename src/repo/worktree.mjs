@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { gitArguments } from "../host/platform.mjs";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { RUNS_DIR_NAME, attemptWorktreePath, candidateWorktreePath, worktreeRoot } from "../run/paths.mjs";
+import { RUNS_DIR_NAME, attemptWorktreePath, candidateWorktreePath, checkWorktreePath, worktreeRoot } from "../run/paths.mjs";
 
 /** @typedef {import("../contract/index.mjs").NodeSnapshot} NodeSnapshot */
 
@@ -222,7 +223,7 @@ export function createAttemptWorktree({ repo, runDir, runId, nodeId, attempt, ba
   } else {
     runGit(["-C", repo, "worktree", "add", path, "-b", branch, base ?? runRefName(runId)]);
   }
-  prepareWorktreeEnvironment(repo, path, runDir);
+  prepareWorktreeEnvironment(repo, path, runCarryFiles(runDir));
   carryDeclaredReads(repo, path, declaredReads ?? []);
   return { status: "ready", path, branch, commit: gitHead(path), baseSha: base ?? runRefSha };
 }
@@ -247,10 +248,10 @@ export function createAttemptWorktree({ repo, runDir, runId, nodeId, attempt, ba
  * the contract could only run the gate's absolute check, and a regression the
  * baseline comparison would have caught reached the end of the run.
  *
- * @param {string} repo @param {string} path @param {string} runDir @returns {void}
+ * @param {string} repo @param {string} path @param {string[]} carryFiles @returns {void}
  */
-function prepareWorktreeEnvironment(repo, path, runDir) {
-  carryDeclaredReads(repo, path, runCarryFiles(runDir));
+function prepareWorktreeEnvironment(repo, path, carryFiles) {
+  carryDeclaredReads(repo, path, carryFiles);
   const source = join(repo, "node_modules");
   if (!existsSync(source)) return;
   const target = join(path, "node_modules");
@@ -420,6 +421,39 @@ export function sealAttempt({ repo, path, baseSha, runId, nodeId, attempt, exclu
 }
 
 /**
+ * The git tree a worktree's files hold right now, written through a throwaway
+ * index so the worktree's own index is left alone. It leaves out what the seal
+ * leaves out (`.runs`, the linked `node_modules`), so it is comparable with a
+ * sealed commit's tree. Null when git could not answer.
+ *
+ * @param {string} path
+ * @returns {string|null}
+ */
+export function worktreeTree(path) {
+  const directory = mkdtempSync(join(tmpdir(), "faberun-tree-"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(directory, "index") };
+  try {
+    // Seeded from the real index: its stat cache is what spares re-hashing
+    // every unchanged file.
+    copyFileSync(resolve(path, git(path, ["rev-parse", "--git-path", "index"])), env.GIT_INDEX_FILE);
+    const steps = [["add", "-A", "--", "."], ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", RUNS_DIR_NAME, "node_modules"], ["write-tree"]];
+    let tree = "";
+    for (const step of steps) {
+      const result = boundedGitSync(["-C", path, ...step], { env });
+      if (result.error || result.status !== 0) return null;
+      tree = String(result.stdout).trim();
+    }
+    return tree || null;
+  } catch {
+    // No index to copy, or no temporary space: the caller treats an unknown
+    // tree as a changed one, which only costs a verification pass.
+    return null;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/**
  * Put `paths` (relative to `path`) back the way `baseSha` holds them, in the
  * worktree and in its index: a path the base has is checked out from it, any
  * other is deleted. This is how an attempt's write outside its scope is undone
@@ -480,8 +514,40 @@ export function createCandidateWorktree({ repo, runDir, runId, ref = candidateRe
   const path = candidateWorktreePath(runDir, runId);
   mkdirSync(dirname(path), { recursive: true });
   runGit(["-C", repo, "worktree", "add", "--detach", path, ref]);
-  prepareWorktreeEnvironment(repo, path, runDir);
+  prepareWorktreeEnvironment(repo, path, runCarryFiles(runDir));
   return path;
+}
+
+/**
+ * A detached worktree holding `tree`, the content an attempt had at one moment,
+ * on a commit nothing refers to. One a crashed controller left is replaced.
+ *
+ * @param {{repo: string, runDir: string, runId: string, nodeId: string, workspace: string, tree: string}} args
+ * @returns {string}
+ */
+export function createCheckWorktree({ repo, runDir, runId, nodeId, workspace, tree }) {
+  const path = checkWorktreePath(runDir, runId, nodeId);
+  removeWorktree(repo, path);
+  const commit = runGit([
+    "-C", workspace, "-c", "user.email=runner@example.test", "-c", "user.name=faberun",
+    "commit-tree", tree, "-p", "HEAD", "-m", `chore(faberun): check ${nodeId}`,
+  ]);
+  runGit(["-C", repo, "worktree", "add", "--detach", path, commit]);
+  prepareWorktreeEnvironment(repo, path, runCarryFiles(runDir));
+  return path;
+}
+
+/**
+ * A detached worktree of the ref a run would be cut from.
+ *
+ * @param {{repo: string, path: string, ref: string, carryFiles: string[]}} args
+ * @returns {void}
+ */
+export function createBaseWorktree({ repo, path, ref, carryFiles }) {
+  removeWorktree(repo, path);
+  mkdirSync(dirname(path), { recursive: true });
+  runGit(["-C", repo, "worktree", "add", "--detach", path, ref]);
+  prepareWorktreeEnvironment(repo, path, carryFiles);
 }
 
 /** @param {string} repo @param {string|null|undefined} path @returns {void} */

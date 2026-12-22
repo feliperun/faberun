@@ -356,17 +356,18 @@ test("verification timing warns before a command reaches its cap", () => {
   assert.match(check.detail, /exit 1/u, "a red command is reported, never failed on: a node may be what turns it green");
 });
 
-test("verification timing strips the side-effecting environment from the spawned candidate", () => {
+test("verification timing gives a command the environment the run gives it", () => {
   const contract = /** @type {any} */ ({
     cwd: process.cwd(),
-    nodes: [{ id: "only", taskPacket: { verification: [{ argv: ["cmd"], timeoutSec: 100 }] } }],
+    nodes: [
+      { id: "first", taskPacket: { verification: [{ argv: ["cmd"], timeoutSec: 100, env: ["TIMING_DECLARED"] }] } },
+      { id: "second", taskPacket: { verification: [{ argv: ["cmd"], timeoutSec: 100 }] } },
+    ],
   });
-  const previousNotify = process.env.FABERUN_NOTIFY_BIN;
-  const previousCodex = process.env.FABERUN_CODEX_BIN;
-  process.env.FABERUN_NOTIFY_BIN = "/bin/should-not-run";
-  process.env.FABERUN_CODEX_BIN = "/bin/should-not-run-either";
   /** @type {NodeJS.ProcessEnv|undefined} */
   let observedEnv;
+  process.env.TIMING_DECLARED = "declared";
+  process.env.TIMING_AMBIENT = "ambient";
   try {
     timeVerificationCommands(contract, {
       now: () => 0,
@@ -376,15 +377,12 @@ test("verification timing strips the side-effecting environment from the spawned
       }),
     });
   } finally {
-    if (previousNotify === undefined) delete process.env.FABERUN_NOTIFY_BIN;
-    else process.env.FABERUN_NOTIFY_BIN = previousNotify;
-    if (previousCodex === undefined) delete process.env.FABERUN_CODEX_BIN;
-    else process.env.FABERUN_CODEX_BIN = previousCodex;
+    delete process.env.TIMING_DECLARED;
+    delete process.env.TIMING_AMBIENT;
   }
-  assert.ok(observedEnv, "the run probe must receive an env option");
-  assert.equal(observedEnv?.FABERUN_NOTIFY_BIN, undefined, "a measurement must not notify a human");
-  assert.equal(observedEnv?.FABERUN_CODEX_BIN, undefined, "a measurement must not redirect a harness at a live provider");
-  assert.equal(observedEnv?.PATH, process.env.PATH, "an ordinary variable the command needs to run at all still passes through");
+  assert.equal(observedEnv?.TIMING_DECLARED, "declared");
+  assert.equal(observedEnv?.TIMING_AMBIENT, undefined, "a variable the command never declared is missing here as it is in the run");
+  assert.equal(observedEnv?.PATH, process.env.PATH);
 });
 
 /**

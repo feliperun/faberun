@@ -14,6 +14,7 @@
  */
 import { SETTLED, TERMINAL } from "./prompts.mjs";
 import { Buffer } from "node:buffer";
+import { amendStoppedNode } from "./amend.mjs";
 import { acquire as acquireLock } from "../run/lock.mjs";
 import { classifyFailureCause } from "./failure-cause.mjs";
 import { applyInvalidWorkerResult, assertRunMutable, handleProviderExhaustion } from "./lifecycle.mjs";
@@ -87,14 +88,15 @@ export function recoveryExhaustionEnvelope(recovery, invocation) {
 
 /**
  * @param {string} runDirPath
- * @param {{node?: string, reconcile?: string, answer?: {node: string, path: string}, detachedBootstrap?: boolean, reauthor?: {node: string, discover: (context: {round: number, node: import("../contract/index.mjs").ValidatedNode, state: NodeSnapshot, missingContext: string[], findings: string[]}) => (import("../contract/scope-findings.mjs").ReauthorAdditions|Promise<import("../contract/scope-findings.mjs").ReauthorAdditions>), rounds?: number, approve?: boolean, approveBelow?: string}}} [options]
+ * @param {{node?: string, reconcile?: string, answer?: {node: string, path: string}, amend?: {node: string, path: string}, detachedBootstrap?: boolean, reauthor?: {node: string, discover: (context: {round: number, node: import("../contract/index.mjs").ValidatedNode, state: NodeSnapshot, missingContext: string[], findings: string[]}) => (import("../contract/scope-findings.mjs").ReauthorAdditions|Promise<import("../contract/scope-findings.mjs").ReauthorAdditions>), rounds?: number, approve?: boolean, approveBelow?: string}}} [options]
  *   `node` limits the retry in place to one node and its dependants,
  *   `reconcile` acknowledges a node stopped as `unknown_effect_reconciled`,
  *   `answer` records an operator's answer for any non-terminal node and
  *   re-dispatches it,
  *   `reauthor` widens one `context_missing` node's packet from a bounded
  *   discovery pass and re-dispatches it once the widening validates and is
- *   approved, and
+ *   approved,
+ *   `amend` replaces part of a stopped node's contract from a file, and
  *   `detachedBootstrap` is set only by the CLI entry when this process is its
  *   own detached child
  * @returns {Promise<RunOutcome>}
@@ -111,6 +113,9 @@ export async function resumeRun(runDirPath, options = {}) {
   }
   if (options.reauthor && options.answer) {
     throw new Error(`--reauthor ${options.reauthor.node} cannot be combined with --answer ${options.answer.node}`);
+  }
+  if (options.amend && (options.answer || options.reauthor || (options.node && options.node !== options.amend.node))) {
+    throw new Error(`--amend ${options.amend.node} cannot be combined with --answer, --reauthor or another --node`);
   }
   const runDir = resolve(runDirPath);
   assertRunMutable(runDir);
@@ -129,7 +134,7 @@ export async function resumeRun(runDirPath, options = {}) {
       node.id,
       persistedScopeBoundary(contract, node, states.get(node.id), attemptWorkspace(states.get(node.id)) ?? contract.cwd),
     ]));
-    const sourceIdentity = await captureRunIdentity(contract, scopeBoundaries, recordedBaseRef(storedMetadata) ?? undefined);
+    let sourceIdentity = await captureRunIdentity(contract, scopeBoundaries, recordedBaseRef(storedMetadata) ?? undefined);
     const identity = assertSourceUnchanged(storedMetadata.sourceIdentity, sourceIdentity);
     // A resume is an explicit instruction to continue the run: it consumes a
     // stale cancel request instead of letting it re-cancel the retried nodes.
@@ -189,6 +194,14 @@ export async function resumeRun(runDirPath, options = {}) {
     }
     /** @type {string|null} */
     let reauthorAppliedNode = null;
+    /** @type {ReturnType<typeof amendStoppedNode>["action"]} */
+    let amendAction = null;
+    if (options.amend) {
+      const amended = amendStoppedNode({ contract, contractPath, runDir, nodeId: options.amend.node, state: states.get(options.amend.node), path: options.amend.path });
+      contract = amended.contract;
+      amendAction = amended.action;
+      process.stdout.write(`[resume] ${contract.id} · amended ${options.amend.node} · ${amendAction === "rejudge" ? "its work is kept and verified again" : "a worker runs it"}\n`);
+    }
     if (options.reauthor) {
       const targetNode = contract.nodes.find((node) => node.id === options.reauthor?.node);
       const targetState = states.get(options.reauthor.node);
@@ -213,7 +226,10 @@ export async function resumeRun(runDirPath, options = {}) {
         reauthorAppliedNode = targetNode.id;
       }
     }
-    const plan = planResumeRetry(contract, states, { node: options.node, reconcile: options.reconcile, answer: options.answer?.node });
+    // The identity a later resume is compared with carries the packets as they
+    // are now, not as they were when this resume read them.
+    if (options.amend || reauthorAppliedNode) sourceIdentity = await captureRunIdentity(contract, scopeBoundaries, recordedBaseRef(storedMetadata) ?? undefined);
+    const plan = planResumeRetry(contract, states, { node: options.node ?? options.amend?.node, reconcile: options.reconcile, answer: options.answer?.node ?? (amendAction ? options.amend?.node : undefined) });
     for (const item of plan.attention) {
       process.stdout.write(`[run] ${contract.id} attention · ${item.id} · ${item.reason}\n`);
     }
@@ -226,9 +242,9 @@ export async function resumeRun(runDirPath, options = {}) {
       const state = states.get(node.id);
       if (!state) continue;
       if (state.status === "done") continue;
-      if (isBlockedContextTerminal(state) && node.id !== options.answer?.node && node.id !== reauthorAppliedNode) continue;
+      if (isBlockedContextTerminal(state) && node.id !== options.answer?.node && node.id !== reauthorAppliedNode && !(amendAction && node.id === options.amend?.node)) continue;
       if (isHumanStepPending(state) && node.id !== options.answer?.node) continue;
-      const action = node.id === reauthorAppliedNode ? "retry" : plan.actions.get(node.id) ?? "recover";
+      const action = node.id === reauthorAppliedNode ? "retry" : node.id === options.amend?.node && amendAction ? amendAction : plan.actions.get(node.id) ?? "recover";
       // Adoption before retry: an unresolved blocking review is re-judged from
       // the preserved worker result, never reset to a fresh worker attempt.
       if (action === "rejudge") {

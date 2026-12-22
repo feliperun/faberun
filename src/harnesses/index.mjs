@@ -186,6 +186,17 @@ export function writesWorkspace(runtime) {
 }
 
 /**
+ * Whether a worker on this runtime can run a shell command itself: its mode
+ * executes commands and its tool list, when it declares one, has the shell.
+ *
+ * @param {HarnessRuntime} runtime
+ * @returns {boolean}
+ */
+export function runsShellCommands(runtime) {
+  return resolvePermissionExecution(runtime).executes && (!runtime.tools || runtime.tools.includes("Bash"));
+}
+
+/**
  * The vendor a harness talks to when no provider configuration says
  * otherwise. `replay` and `exec-jsonl` stand in for whatever the recording or
  * the exec'd binary actually is, so neither gets a default here — a contract

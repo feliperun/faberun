@@ -34,13 +34,14 @@ import { addRuntimeRequirement, failoverTargets, runtimeSnapshot } from "../engi
 import { pricingSeedAge } from "../engine/pricing-seed.mjs";
 import { validateContract } from "../contract/index.mjs";
 import { sharedVerificationCommands } from "../contract/final-verification.mjs";
+import { verificationEnv } from "../engine/run-command.mjs";
 import { DISCOVERY_RUNTIME_DEFINITIONS, discoverRuntimes } from "../engine/runtime-discovery.mjs";
 import { environmentListings } from "./environment-report.mjs";
 import { errorMessage } from "../util.mjs";
 import { boundedGitSync } from "../repo/worktree.mjs";
 import { routeRuntime } from "../contract/runtime.mjs";
 import { NOTIFY_BIN_ENV, deliverableEventTypes, noTransportWarning, notifySettingProblems } from "../notify/index.mjs";
-import { NOTIFY_SESSION_ENV, sessionWakeNotice } from "../notify/session.mjs";
+import { sessionWakeNotice } from "../notify/session.mjs";
 import { findExecutable } from "./platform.mjs";
 import { colorLevel, statusToken } from "../cli/brand.mjs";
 import { RUNS_DIR_NAME } from "../run/paths.mjs";
@@ -308,10 +309,10 @@ const VERIFICATION_DURATION_WARN_RATIO = 0.8;
  * a contract that puts `npm test` on three nodes gets timed once.
  *
  * @param {ValidatedContract} contract
- * @returns {{argv: string[], cwd?: string, timeoutSec: number, nodes: string[]}[]}
+ * @returns {{argv: string[], cwd?: string, env?: string[], timeoutSec: number, nodes: string[]}[]}
  */
 export function declaredVerificationCommands(contract) {
-  /** @type {Map<string, {argv: string[], cwd?: string, timeoutSec: number, nodes: string[]}>} */
+  /** @type {Map<string, {argv: string[], cwd?: string, env?: string[], timeoutSec: number, nodes: string[]}>} */
   const commands = new Map();
   const declarations = [
     ...contract.nodes.flatMap((node) => (node.taskPacket?.verification ?? []).map((command) => ({ command, node: node.id }))),
@@ -324,31 +325,14 @@ export function declaredVerificationCommands(contract) {
     const existing = commands.get(key);
     if (existing) {
       existing.timeoutSec = Math.min(existing.timeoutSec, timeoutSec);
+      existing.env = [...new Set([...(existing.env ?? []), ...(command.env ?? [])])];
       if (!existing.nodes.includes(node)) existing.nodes.push(node);
     } else {
-      commands.set(key, { argv: command.argv, cwd: command.cwd, timeoutSec, nodes: [node] });
+      commands.set(key, { argv: command.argv, cwd: command.cwd, env: command.env, timeoutSec, nodes: [node] });
     }
   }
   return [...commands.values()];
 }
-
-/**
- * Environment names removed before spawning a timing candidate. The probe
- * only measures how long a command takes; a subtraction of a named few, not
- * an allowlist, so PATH, HOME and every ordinary variable the command needs
- * to run at all still pass through unchanged.
- */
-const SIDE_EFFECT_ENV_KEYS = [
-  NOTIFY_BIN_ENV, // a measurement must not notify a human
-  NOTIFY_SESSION_ENV, // nor wake the harness session it was measured from
-  "FABERUN_CODEX_BIN", // could redirect the timed command at a live, paid codex binary instead of this repository's own fixtures
-  "FABERUN_CLAUDE_BIN", // same, for the claude harness
-  "FABERUN_AGY_BIN", // same, for the agy harness
-  "FABERUN_DSH_BIN", // same, for the dsh harness
-  "FABERUN_FX_BIN", // same, for the fx harness
-  "FABERUN_ZCODE_BIN", // same, for the zcode harness
-  "FABERUN_EXEC_JSONL_BIN", // same, for the exec-jsonl harness
-];
 
 /**
  * Run every declared verification command once and report what it actually
@@ -371,8 +355,6 @@ const SIDE_EFFECT_ENV_KEYS = [
 export function timeVerificationCommands(contract, probes = {}) {
   const now = probes.now ?? (() => Date.now());
   const run = probes.run ?? spawnSync;
-  const env = { ...process.env };
-  for (const key of SIDE_EFFECT_ENV_KEYS) delete env[key];
   return declaredVerificationCommands(contract).map((command) => {
     const label = command.argv.join(" ");
     const name = `verification timing · ${label}`;
@@ -386,7 +368,9 @@ export function timeVerificationCommands(contract, probes = {}) {
       timeout: ceilingSec * 1_000,
       stdio: "ignore",
       encoding: "utf8",
-      env,
+      // What the controller gives it: a measurement with more variables than
+      // the run passes would time a command that then fails for the missing one.
+      env: verificationEnv(command),
     });
     const seconds = (now() - startedAt) / 1_000;
     const measured = `${seconds.toFixed(1)}s measured against ${command.timeoutSec}s declared`;
