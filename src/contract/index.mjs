@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { serialEdgeWarnings } from "./serial-edges.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { loadTaskPacket, renderWorkerPrompt, validateEnvPassthrough } from "./task-packet.mjs";
@@ -375,6 +376,7 @@ export function validateContract(raw, contractPath, options = {}) {
       ...(persisted ? [] : writeFileLineBudgetWarnings(node, index, cwd)),
     ]),
     ...judgeWriteWarnings(runtimes, defaults, nodes),
+    ...(persisted ? [] : serialEdgeWarnings(nodes)),
     // Cross-node by construction: a requirement proven in two nodes is only
     // visible when every node's commands are read together, which is the
     // whole point -- one copy repaired and six left behind is what a per-node

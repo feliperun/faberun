@@ -308,6 +308,12 @@ than from a second provider call. See
 
 ## Concurrency per runtime
 
+Nodes with no path between them run together, each in its own worktree. What
+they still share is the machine, so a command that needs a port or a database
+to itself names it in `exclusive`, and commands naming the same one take turns
+within the run. `validate` warns about a `dependsOn` edge between two nodes
+that share no declared file.
+
 `maxParallel` bounds the run; a runtime's `maxConcurrent` bounds that runtime
 below it, and a runtime some node is waiting out a provider exhaustion on (a
 reset wait back to the same runtime) accepts no new dispatch until the wait

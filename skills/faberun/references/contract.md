@@ -98,7 +98,7 @@ discovery packet has empty `writeFiles`; with an empty `readFiles` it may
 read the repository read-only to produce an execution packet — the one
 exception to closed scope — otherwise it is closed to the listed files. Each
 `verification` entry is `{argv, cwd?, timeoutSec? (default 120, max 1800),
-repeat? (default 1, max 8), env?, requirementId?, redOnBase?}` — at most 32 commands
+repeat? (default 1, max 8), env?, requirementId?, redOnBase?, exclusive? (a port or database id: one command holds it at a time)}` — at most 32 commands
 (shared and final sets included), 64
 argv items, 32 KiB argv bytes per command. `requirementId` names the requirement the
 command proves, so `contract validate` can report two copies of one proof

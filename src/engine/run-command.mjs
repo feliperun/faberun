@@ -33,6 +33,7 @@ import { VERIFICATION_LIMITS, commandCheckpointIdentity, compactVerification, pa
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { processStartToken } from "../run/lock.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { holdingExclusive } from "./exclusive.mjs";
 import { runMutation } from "./mutation.mjs";
 import { emptyTestRun } from "./empty-test-run.mjs";
 import { SANDBOX_BLOCKED_WRITE } from "../contract/worker-result.mjs";
@@ -302,9 +303,9 @@ export async function runVerification(commands, baseCwd, options = {}) {
     const reused = identity
       ? servedCheckpoint(/** @type {string} */ (options.logDir), results.length + 1, identity)
       : null;
-    const result = reused ?? await (command.mutation
+    const result = reused ?? await holdingExclusive(command.exclusive, () => (command.mutation
       ? runMutationCommand(command, baseCwd, commandIndex, options)
-      : runRepeatedCommand(command, baseCwd, commandIndex, options));
+      : runRepeatedCommand(command, baseCwd, commandIndex, options)));
     results.push(result);
     if (options.logDir) {
       mkdirSync(options.logDir, { recursive: true });
