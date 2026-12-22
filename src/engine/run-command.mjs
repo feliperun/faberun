@@ -477,6 +477,13 @@ function runCommand(command, baseCwd, commandCwd, attempt, signal, options, comm
       }
       finish(null, null, reason === "abort" ? new Error("verification command aborted") : null);
     };
+    // A command canceled while it waited for its turn is not started at all.
+    // Killing it right after the spawn was too late on Windows, where a child
+    // cannot be held before its first write (CI, 2026-12-22).
+    if (signal?.aborted) {
+      finish(null, null, new Error("verification command aborted"));
+      return;
+    }
     try {
       const cwd = resolveVerificationCwd(baseCwd, commandCwd);
       const startedAt = new Date().toISOString();

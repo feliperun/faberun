@@ -38,7 +38,8 @@ test("a command waits only for its own resource, and one aborted while waiting n
   const holder = runVerification([command(`${touch("held")};while(!require("node:fs").existsSync(${JSON.stringify(at("go"))}))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);`, "port")], workspace());
   await waitForValue(() => existsSync(at("held")) || null, 20_000, 10);
   const abort = new AbortController();
-  const waiting = runVerification([command(touch("waited"), "port")], workspace(), { signal: abort.signal });
+  let started = 0;
+  const waiting = runVerification([command(touch("waited"), "port")], workspace(), { signal: abort.signal, onAttemptStart: () => { started += 1; } });
   // Another resource, and no resource, go through while the port is held.
   const free = await runVerification([command(touch("db"), "database"), command(touch("none"))], workspace());
   assert.equal(free.passed, true);
@@ -46,6 +47,7 @@ test("a command waits only for its own resource, and one aborted while waiting n
   writeFileSync(at("go"), "");
   assert.equal((await holder).passed, true);
   assert.equal((await waiting).passed, false);
+  assert.equal(started, 0, "no process was started for it");
   assert.equal(existsSync(at("waited")), false);
   assert.throws(() => validateVerificationCommands([{ argv: ["true"], exclusive: "a port" }]), /exclusive/u);
 });
