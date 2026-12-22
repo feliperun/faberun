@@ -334,11 +334,14 @@ from the sealed sha instead of starting over. See
 
 The per-run ref `refs/faberun/<run-id>/run` is the integration head. Integration
 builds a candidate on `refs/faberun/<run-id>/candidate` and
-`<home>/projects/<project>/runs/worktrees/<run-id>/.candidate`, where the node's
-verification runs once,
-except that a command the candidate failed but the attempt passed is retried
-once before the candidate is judged failed, since that disagreement is
-evidence about the two worktrees rather than about the work. A passing
+`<home>/projects/<project>/runs/worktrees/<run-id>/.candidate`. The node's
+verification runs there again only when it can say something new: a candidate
+with the git tree its attempt was just verified on is accepted on that proof
+(`provenByAttempt` in `integration.jsonl`), except on the node that closes the
+phase, whose clean worktree catches a file the work needs and git ignores. A
+command the candidate failed but the attempt passed is retried once before the
+candidate is judged failed, since that disagreement is evidence about the two
+worktrees rather than about the work. A passing
 candidate advances the run ref with a conditional `update-ref` and
 writes the node `done` with `integratedHead`; a failing candidate is removed and
 leaves the run ref untouched; a conflict parks the node `attention` with the

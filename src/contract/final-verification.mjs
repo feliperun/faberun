@@ -118,12 +118,22 @@ export function phaseTerminalNode(contract, node) {
  */
 export function finalVerificationCommands(contract, node, settledIds) {
   const commands = contract.finalVerification ?? [];
-  if (commands.length === 0) return [];
-  if (!phaseTerminalNode(contract, node)) return [];
-  if (!settledIds) return commands;
-  const siblings = contract.nodes.filter((candidate) => candidate.id !== node.id && phaseTerminalNode(contract, candidate));
-  const isLastToClose = siblings.every((sibling) => settledIds.has(sibling.id));
-  return isLastToClose ? commands : [];
+  if (commands.length === 0 || !phaseTerminalNode(contract, node)) return [];
+  return !settledIds || closesPhase(contract, node, settledIds) ? commands : [];
+}
+
+/**
+ * Whether this node is the last phase-terminal node to settle, given the
+ * siblings already settled.
+ *
+ * @param {{nodes: {id: string, dependsOn: string[]}[]}} contract
+ * @param {{id: string}} node
+ * @param {Set<string>} settledIds
+ * @returns {boolean}
+ */
+export function closesPhase(contract, node, settledIds) {
+  return phaseTerminalNode(contract, node)
+    && contract.nodes.every((sibling) => sibling.id === node.id || !phaseTerminalNode(contract, sibling) || settledIds.has(sibling.id));
 }
 
 /**
@@ -163,6 +173,7 @@ export function validateVerificationSnapshot(value) {
     const attempts = /** @type {unknown[]} */ (value.attempts);
     for (const [index, attempt] of attempts.entries()) validateVerificationAttempt(attempt, `node snapshot.verification.attempts[${index}]`);
   }
+  if (value.tree !== undefined && value.tree !== null) requireString(value.tree, "node snapshot.verification.tree");
   if (value.error !== undefined && (typeof value.error !== "string" || Buffer.byteLength(value.error, "utf8") > 4096)) {
     throw new TypeError("node snapshot.verification.error is invalid");
   }

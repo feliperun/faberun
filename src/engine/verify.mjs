@@ -8,18 +8,18 @@
  * catch. `recoverVerificationAttempts` reads back what a crashed controller had
  * already proved, so a resume does not pay for the same suite twice.
  */
-import { attemptWorkspace, untrackedPaths } from "../repo/worktree.mjs";
+import { attemptWorkspace, untrackedPaths, worktreeTree } from "../repo/worktree.mjs";
 import { boundedUtf8, errorMessage } from "../util.mjs";
 import { compactVerification } from "../contract/verification.mjs";
 import { MAX_SCOPE_FINDING_PATHS } from "../contract/scope-findings.mjs";
-import { finalVerificationCommands, phaseTerminalNode, sharedVerificationCommands } from "../contract/final-verification.mjs";
+import { closesPhase, finalVerificationCommands, phaseTerminalNode, sharedVerificationCommands } from "../contract/final-verification.mjs";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { listNodeSnapshots, readNodeSnapshot } from "../run/node-store.mjs";
 import { SETTLED } from "./prompts.mjs";
 import { terminateInvocation } from "./process.mjs";
 import { writeNode } from "./state.mjs";
-import { runVerification } from "./run-command.mjs";
+import { headTreeId, runVerification } from "./run-command.mjs";
 import { parkDuringProof } from "./settlement-overlap.mjs";
 
 /** @typedef {import("../repo/integrate.mjs").CandidateEvidence} CandidateEvidence */
@@ -258,6 +258,9 @@ export async function executeControllerVerification(contract, runDir, node, stat
   // The mark between "worker finished" and "verification ran": what was
   // already untracked is the worker's, what appears after is the suite's.
   const untrackedBefore = attempt ? new Set(untrackedPaths(attempt)) : null;
+  // Taken before the pass, because this is the content the pass proves: a
+  // judge edit or a leftover the suite wrote makes the sealed tree another one.
+  const tree = attempt ? worktreeTree(attempt) : null;
   const commands = [...node.taskPacket.verification, ...sharedVerificationCommands(contract), ...finalVerificationCommands(contract, node, settledSiblingIds(runDir, contract, node))];
   /** @param {VerificationAttempt} attempt @returns {VerificationProgress} */
   const progressFor = (attempt) => verificationProgress(attempt.commandIndex + 1, commands.length, /** @type {VerificationCommand|undefined} */ (commands[attempt.commandIndex])?.argv);
@@ -289,6 +292,7 @@ export async function executeControllerVerification(contract, runDir, node, stat
       ...compactVerification(result),
       completed: true,
       attempts: verificationAttemptRecords(state),
+      tree,
     };
   } catch (error) {
     // A rebuilt object, not a spread of the prior one: a thrown error can land
@@ -434,6 +438,33 @@ function markCandidateVerification(runDir, state, lock, active) {
   writeNode(runDir, state, lock);
 }
 /**
+ * Whether the attempt's own pass already proved this candidate: the same
+ * commands, green, over the same git tree. Measured 2026-12-21 on a downstream
+ * campaign: 117 of 128 candidates had the tree their attempt had just been
+ * verified on, and re-running those cost 4.8 of the campaign's 67 hours; the
+ * four that failed were flakes or environment, none a defect in the work.
+ *
+ * The node that closes the phase is never spared. A candidate worktree is
+ * clean where an attempt's is not, so one full pass over the final tree is
+ * what still catches a file the work needs and git ignores.
+ *
+ * @param {ValidatedContract} contract
+ * @param {ValidatedNode} node
+ * @param {NodeSnapshot} state
+ * @param {string} workspace
+ * @param {VerificationCommand[]} commands
+ * @param {Set<string>} settledIds
+ * @returns {boolean}
+ */
+function provenByAttempt(contract, node, state, workspace, commands, settledIds) {
+  const proof = state.verification;
+  if (!proof?.completed || !proof.passed || !proof.tree || closesPhase(contract, node, settledIds)) return false;
+  const proven = proof.commands ?? [];
+  return proven.length === commands.length
+    && commands.every((command, index) => argvEqual(command.argv, proven[index].argv))
+    && headTreeId(workspace) === proof.tree;
+}
+/**
  * @param {ValidatedContract} contract
  * @param {ValidatedNode} node
  * @param {NodeSnapshot} state
@@ -443,7 +474,11 @@ function markCandidateVerification(runDir, state, lock, active) {
  * @returns {Promise<import("../repo/integrate.mjs").CandidateEvidence>}
  */
 export async function verifyCandidateWorkspace(contract, node, state, runDir, workspace, lock = null) {
-  const commands = [...node.taskPacket.verification, ...sharedVerificationCommands(contract), ...finalVerificationCommands(contract, node, settledSiblingIds(runDir, contract, node))];
+  const settledIds = settledSiblingIds(runDir, contract, node);
+  const commands = [...node.taskPacket.verification, ...sharedVerificationCommands(contract), ...finalVerificationCommands(contract, node, settledIds)];
+  if (provenByAttempt(contract, node, state, workspace, commands, settledIds)) {
+    return { passed: true, provenByAttempt: true, tree: state.verification?.tree };
+  }
   markCandidateVerification(runDir, state, lock, true);
   try {
     const result = await withProofSlot(contract, workspace, () => runVerification(commands, workspace, {

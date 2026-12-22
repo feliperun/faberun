@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { gitArguments } from "../host/platform.mjs";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { RUNS_DIR_NAME, attemptWorktreePath, candidateWorktreePath, worktreeRoot } from "../run/paths.mjs";
 
@@ -417,6 +418,39 @@ export function sealAttempt({ repo, path, baseSha, runId, nodeId, attempt, exclu
   if (!sha) throw new Error(`attempt worktree has no commit: ${path}`);
   const empty = Boolean(baseSha && gitDiffEmpty(path, baseSha, sha));
   return { sha, empty };
+}
+
+/**
+ * The git tree a worktree's files hold right now, written through a throwaway
+ * index so the worktree's own index is left alone. It leaves out what the seal
+ * leaves out (`.runs`, the linked `node_modules`), so it is comparable with a
+ * sealed commit's tree. Null when git could not answer.
+ *
+ * @param {string} path
+ * @returns {string|null}
+ */
+export function worktreeTree(path) {
+  const directory = mkdtempSync(join(tmpdir(), "faberun-tree-"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(directory, "index") };
+  try {
+    // Seeded from the real index: its stat cache is what spares re-hashing
+    // every unchanged file.
+    copyFileSync(resolve(path, git(path, ["rev-parse", "--git-path", "index"])), env.GIT_INDEX_FILE);
+    const steps = [["add", "-A", "--", "."], ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", RUNS_DIR_NAME, "node_modules"], ["write-tree"]];
+    let tree = "";
+    for (const step of steps) {
+      const result = boundedGitSync(["-C", path, ...step], { env });
+      if (result.error || result.status !== 0) return null;
+      tree = String(result.stdout).trim();
+    }
+    return tree || null;
+  } catch {
+    // No index to copy, or no temporary space: the caller treats an unknown
+    // tree as a changed one, which only costs a verification pass.
+    return null;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 /**

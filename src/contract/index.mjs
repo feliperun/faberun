@@ -87,7 +87,7 @@ const GATE_REVIEWS = new Set(["none", "advisory", "blocking"]);
 /** @typedef {import("../engine/lifecycle.mjs").Invocation} Invocation */
 /** @typedef {import("./verification.mjs").VerificationCommandResult} VerificationCommandResult */
 /** @typedef {import("./verification.mjs").VerificationAttempt} VerificationAttempt */
-/** @typedef {{passed: boolean, commands?: VerificationCommandResult[], completed?: boolean, error?: string, attempts?: VerificationAttempt[]}} VerificationState */
+/** @typedef {{passed: boolean, commands?: VerificationCommandResult[], completed?: boolean, error?: string, attempts?: VerificationAttempt[], tree?: string|null}} VerificationState */
 /** @typedef {{kind: "recovery"|"timeout"|"rotation", decision?: string, invocationId?: string, phase?: "worker"|"judge", result?: unknown, usage?: Usage, costUsd?: number|null, reason?: string, timeoutSec?: number, at?: string}} ExecutionOverride */
 /** @typedef {{literal: string, paths: string[]}} WorkspaceScopeOrigin */
 /** @typedef {{schemaVersion: 1, files: string[], roots: string[], fileRoots?: string[], fileOrigins: WorkspaceScopeOrigin[], rootOrigins: WorkspaceScopeOrigin[]}} WorkspaceScopeBoundary */

@@ -177,7 +177,7 @@ export function classifySandboxBlockedWrite({ text, workspace, mode }) {
  * @param {string} workspace
  * @returns {string|null}
  */
-function headTreeId(workspace) {
+export function headTreeId(workspace) {
   try {
     const result = boundedGitSync(["-C", workspace, "rev-parse", "HEAD^{tree}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     if (result.error || result.status !== 0) return null;

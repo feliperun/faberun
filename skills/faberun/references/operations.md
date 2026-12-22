@@ -23,7 +23,8 @@ no diff), appends a `prepared` record to `integration.jsonl` (node, attempt,
 attempt sha, previous run-ref tip, candidate sha, verification evidence) before
 creating anything, and builds the candidate — fast-forward or merge — on
 `refs/faberun/<run-id>/candidate` / `.runs/worktrees/<run-id>/.candidate`,
-where node `verification` runs once. A pass advances the run ref with a
+where node `verification` runs again unless the attempt was verified on the same
+git tree; the node that closes the phase always runs it. A pass advances the run ref with a
 conditional `update-ref` and writes the node `done` with `integratedHead`. A
 failed candidate removes the candidate ref/worktree, leaves the run ref
 untouched, and keeps the attempt worktree. A conflict marks the node `attention`
@@ -81,23 +82,20 @@ nothing.
 
 `node src/web/server.mjs [--port 4173] [--cwd <repo>]` serves a read-only,
 SSE-refreshed page on `127.0.0.1:4173` over `status.json`, node JSON,
-`events.jsonl`, `usage.jsonl`, `notify.jsonl` and `HANDOFF.md`. Sections:
-campaign picker; **Now**; **Needs you** (each attention item with its resolving
-command); **Runs**; **Run drawer** on row click with per-node log, verification,
-diff, findings and prompt tabs; **Handoff**. The snapshot is bounded to 200 KiB,
-shrinking the drawer's tails, prompt, then handoff.
+`events.jsonl`, `usage.jsonl`, `notify.jsonl` and `HANDOFF.md`: what runs now,
+what needs you with its resolving command, and a drawer per run with each node's
+log, verification, diff, findings and prompt. The snapshot is bounded to 200 KiB.
 
 ## Remote API
 
 The same server exposes the phone surface under `/api/*`, behind the
 same token and bind. Reads: `GET /api/campaigns`, `/api/campaigns/<id>`,
-`…/brief`, `/api/seats`, and `…/events?after=<cursor>` (one bounded page, ≤32 KiB
-and ≤100 entries, so a client starting at zero never drags the whole journal).
+`…/brief`, `/api/seats`, and `…/events?after=<cursor>` (one page, ≤32 KiB and
+≤100 entries).
 Writes shell out to the runner CLI:
 `POST …/decisions/<id>` → `campaign resolve`; `…/note` → `campaign note`;
 `…/pause` and `…/resume` → `cancel` / `resume --detach`; `/api/seats/<id>/switch`
-→ `seat switch`. No replan, contract, routing or gate route exists on purpose:
-the contract is frozen with a digest, and the phone's middle ground is a note.
+→ `seat switch`. No replan, contract, routing or gate route exists on purpose.
 
 ## Notify
 
