@@ -85,7 +85,8 @@ digest, and frozen; the stored copy is self-contained, and the runner validates
 the packet hash on load so an interrupted run resumes against the same graph.
 A contract whose `sharedVerification` is already red on the launch base is
 refused before the run exists, unless the command carries `redOnBase` with the
-reason.
+reason. Only the operator changes a frozen contract, one stopped node at a time,
+through `resume --reauthor` or `resume --amend`, and the run keeps the record.
 See [contract.md](../skills/faberun/references/contract.md) and
 [COMMANDS.md](COMMANDS.md#validate).
 

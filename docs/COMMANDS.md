@@ -124,12 +124,20 @@ Related: `faberun doctor`, `faberun run`, `faberun validate`.
 
 ## faberun resume
 ```text
-faberun resume <run-dir> [--detach] [--node <value>] [--reconcile <value>] [--answer <value>] [--reauthor <value>] [--approve-below <value>] [--fresh-preflight]
+faberun resume <run-dir> [--detach] [--node <value>] [--reconcile <value>] [--answer <value>] [--amend <value>] [--reauthor <value>] [--approve-below <value>] [--fresh-preflight]
 ```
 Continue an interrupted run in place: the same run, node and frozen packet,
 attempt plus one. It adopts completed work first, then re-dispatches ordinary
 failures. `--reauthor <node-id>` re-widens one `context_missing` node's packet
-from its refusal before re-dispatching it; every other resume never re-authors.
+from its refusal before re-dispatching it. `--amend <node-id>=<path>` corrects a
+stopped node, or one that has not started, from a JSON file with the fields to
+replace: `verification`, `readFiles`, `writeFiles`, `writeRoots`,
+`instructions`, `timeoutSec`, `maxTurns`, `worker`, `judge`,
+`sharedVerification`, `finalVerification`, and `runtimes` to declare a new id
+for a role to use. The whole contract is validated with it before anything is
+written. When only how the work is proved or judged changes, the finished work
+is kept and verified again without a worker. Every other resume keeps the
+packets as they are.
 A run launched with `run --base-ref` resumes against that same ref, from any
 checkout.
 
@@ -139,6 +147,7 @@ checkout.
 | `--node` | node id | Limit the retry to that node and its dependents. | every eligible node |
 | `--reconcile` | node id | Re-dispatch a node blocked with `unknown_effect_reconciled`; refuses without it. | none |
 | `--answer` | `<node-id>=<path>` | Record an operator answer for a node blocked on context, then re-dispatch it and its dependents. The file is refused above 8 KiB. | none |
+| `--amend` | `<node-id>=<path>` | Replace the fields the JSON file names on that node, then resume it and its dependents. | none |
 | `--reauthor` | node id | Re-widen that `context_missing` node's packet from a bounded discovery pass, validate it against the whole contract, and re-dispatch it only with approval or below `--approve-below`. | none |
 | `--approve-below` | `standard`, `high`, or `none` | The risk threshold below which an accepted reauthor widening is applied without an explicit operator yes. | `standard` |
 | `--fresh-preflight` | none | Ask every routed runtime the live preflight again, ignoring any stored verdict inside its freshness window; the fresh answers are recorded for later launches. | off |
@@ -147,11 +156,13 @@ Reads and writes the run directory under the project's runs root in
 integration ledger, operations, logs) and its attempt worktrees. `--answer` is
 text only and is never written into a worktree. `--reauthor` writes the accepted
 widening to the run's `contract.json` and its proposal and spent budget to
-`reauthor.jsonl`.
+`reauthor.jsonl`; `--amend` writes `contract.json` too, and what each field was
+before to `amendments.jsonl`.
 ```bash
 node src/cli.mjs resume --detach /home/me/.faberun/projects/<project>/runs/feature-42
 node src/cli.mjs resume /home/me/.faberun/projects/<project>/runs/feature-42 --answer spec-missing=/tmp/answer.md
 node src/cli.mjs resume /home/me/.faberun/projects/<project>/runs/feature-42 --reauthor build --approve-below high
+node src/cli.mjs resume --detach /home/me/.faberun/projects/<project>/runs/feature-42 --amend build=/tmp/fix.json
 ```
 Related: `faberun supervise`, `faberun status`, `faberun findings`.
 

@@ -4,7 +4,7 @@ import { syncAgentSignal } from "../repo/signal.mjs";
 import { PARKED, SETTLED, retryPrompt } from "./prompts.mjs";
 import {
   applyJudgeProtocolFailure,
-  applyJudgeRound,
+  settleStoredResult,
 } from "./review.mjs";
 import { CONTRACT_VERSION, PROTOCOL_SCHEMA_VERSION } from "../harnesses/index.mjs";
 import { routeRuntimeForState, routingBackoffActive } from "./failover.mjs";
@@ -45,7 +45,7 @@ import { captureNodeScopeBoundaries, checkWorkerScope, emptyScope } from "./scop
 import { validateContractForLaunch } from "../campaign/chain.mjs";
 import { nodeBudgetBasisMs } from "./node-budget.mjs";
 import { serveWorkerChecks, stopWorkerChecks } from "./worker-check.mjs";
-import { startJudge, startWorker } from "./dispatch.mjs";
+import { startWorker } from "./dispatch.mjs";
 import { raiseNodeAttention } from "./settle.mjs";
 import { createSettlementOverlap } from "./settlement-overlap.mjs";
 import { HUMAN_STEP_ERROR_CODE, humanStepAttentionMessage } from "../contract/human-step.mjs";
@@ -634,8 +634,7 @@ export async function driveRun(contract, runDir, states, campaign, lock, sourceI
             // Counted twice while the judge job is live -- in `settling` and
             // in `running` -- which can only hold a sibling back.
             settlements.enqueue(node.id, { runtime: routed }, () =>
-              startJudge(contract, node, state, runDir, running, workerResult, lock, states, campaign.path)
-                .then((round) => applyJudgeRound(round, contract, node, state, runDir, running, lock, states, campaign.path, workerResult)));
+              settleStoredResult(contract, node, state, runDir, running, lock, states, campaign.path, workerResult));
             continue;
           }
           state.attempt += 1;

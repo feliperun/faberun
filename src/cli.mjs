@@ -105,7 +105,7 @@ export function hasDetachedBootstrapNonce() {
 /** @type {Record<string, import("node:util").ParseArgsOptionsConfig>} */
 export const COMMAND_OPTIONS = {
   run: { detach: { type: "boolean" }, "base-ref": { type: "string" }, "fresh-preflight": { type: "boolean" }, supersede: { type: "string", multiple: true } },
-  resume: { detach: { type: "boolean" }, node: { type: "string" }, reconcile: { type: "string" }, answer: { type: "string" }, reauthor: { type: "string" }, "approve-below": { type: "string" }, "fresh-preflight": { type: "boolean" } },
+  resume: { detach: { type: "boolean" }, node: { type: "string" }, reconcile: { type: "string" }, answer: { type: "string" }, amend: { type: "string" }, reauthor: { type: "string" }, "approve-below": { type: "string" }, "fresh-preflight": { type: "boolean" } },
   supervise: { detach: { type: "boolean" }, interval: { type: "string" }, "keep-watching": { type: "boolean" } },
   cancel: {},
   preflight: { static: { type: "boolean" }, json: { type: "boolean" }, "time-verification": { type: "boolean" } },
@@ -189,12 +189,13 @@ function parseCli(argv, quiet = false) {
  * overrides that threshold exactly as `plan`'s flag of the same name does.
  *
  * @param {Record<string, unknown>} values
- * @returns {{node?: string, reconcile?: string, answer?: {node: string, path: string}, reauthor?: {node: string, discover: (context: {round: number, node: import("./contract/index.mjs").ValidatedNode, state: NodeSnapshot, missingContext: string[], findings: string[]}) => import("./contract/scope-findings.mjs").ReauthorAdditions, approveBelow?: string}}}
+ * @returns {{node?: string, reconcile?: string, answer?: {node: string, path: string}, amend?: {node: string, path: string}, reauthor?: {node: string, discover: (context: {round: number, node: import("./contract/index.mjs").ValidatedNode, state: NodeSnapshot, missingContext: string[], findings: string[]}) => import("./contract/scope-findings.mjs").ReauthorAdditions, approveBelow?: string}}}
  */
 export function resumeOptionsOf(values) {
   const node = typeof values.node === "string" && values.node ? values.node : undefined;
   const reconcile = typeof values.reconcile === "string" && values.reconcile ? values.reconcile : undefined;
-  const answer = answerOf(values.answer);
+  const answer = nodeFileOf(values.answer, "--answer");
+  const amend = nodeFileOf(values.amend, "--amend");
   // `--node` and `--answer` both select the retry closure; two different
   // targets is a contradiction, not a union, so it is refused before anything
   // is spawned or locked.
@@ -222,7 +223,7 @@ export function resumeOptionsOf(values) {
   const reauthorOptions = reauthor
     ? { node: reauthor, discover: discoverReauthorAdditions, ...(approveBelow === undefined ? {} : { approveBelow }) }
     : undefined;
-  return { node, reconcile, answer, ...(reauthorOptions === undefined ? {} : { reauthor: reauthorOptions }) };
+  return { node, reconcile, answer, ...(amend === undefined ? {} : { amend }), ...(reauthorOptions === undefined ? {} : { reauthor: reauthorOptions }) };
 }
 
 /** The approval thresholds `reauthorApproved` accepts, mirroring the planning pipeline's set. */
@@ -246,22 +247,23 @@ export function discoverReauthorAdditions({ missingContext }) {
 }
 
 /**
- * `--answer <node-id>=<path>`, split on the first `=`. A malformed value —
+ * `--answer` and `--amend` `<node-id>=<path>`, split on the first `=`. A malformed value —
  * no `=`, an empty node id, or an empty path — is refused before anything is
  * spawned.
  *
  * @param {unknown} value
+ * @param {string} flag
  * @returns {{node: string, path: string}|undefined}
  */
-function answerOf(value) {
+function nodeFileOf(value, flag) {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value) throw new Error("--answer must be <node-id>=<path>");
+  if (typeof value !== "string" || !value) throw new Error(`${flag} must be <node-id>=<path>`);
   const eq = value.indexOf("=");
-  if (eq < 0) throw new Error("--answer must be <node-id>=<path>");
+  if (eq < 0) throw new Error(`${flag} must be <node-id>=<path>`);
   const node = value.slice(0, eq);
   const path = value.slice(eq + 1);
-  if (!node) throw new Error("--answer node id must not be empty");
-  if (!path) throw new Error("--answer path must not be empty");
+  if (!node) throw new Error(`${flag} node id must not be empty`);
+  if (!path) throw new Error(`${flag} path must not be empty`);
   return { node, path };
 }
 
@@ -476,6 +478,7 @@ async function main(argv) {
         ...(resumeOptions.node ? ["--node", resumeOptions.node] : []),
         ...(resumeOptions.reconcile ? ["--reconcile", resumeOptions.reconcile] : []),
         ...(resumeOptions.answer ? ["--answer", `${resumeOptions.answer.node}=${resumeOptions.answer.path}`] : []),
+        ...(resumeOptions.amend ? ["--amend", `${resumeOptions.amend.node}=${resumeOptions.amend.path}`] : []),
         ...(resumeOptions.reauthor ? ["--reauthor", resumeOptions.reauthor.node] : []),
         ...(resumeOptions.reauthor?.approveBelow ? ["--approve-below", resumeOptions.reauthor.approveBelow] : []),
         ...(values["fresh-preflight"] === true ? ["--fresh-preflight"] : []),

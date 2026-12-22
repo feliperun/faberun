@@ -48,7 +48,9 @@ dispatching new work `resume`'s recovery pass terminates (`SIGTERM` then
 unless still inside its deadline, when it is adopted and its result read.
 `cancel` signals a live controller first, so its takeover never waits.
 `resume --reauthor <node-id>` re-widens a refused packet under a hard round
-budget.
+budget. `resume --amend <node-id>=<file.json>` replaces a stopped node's
+command, scope, worker or judge in place; a changed command or judge keeps the
+finished work. Do that instead of a new run.
 
 `supervise <run-dir> [--detach] [--interval <sec>]` is the watchdog;
 it holds no lock and writes no state, and exits `3` when the run needs you. A detached controller outlives its
