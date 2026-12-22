@@ -45,7 +45,7 @@ else { let input = ""; process.stdin.on("data", (chunk) => { input += chunk; });
     id,
     pollIntervalMs: 20,
     runtimeDefaults: { worker: "first", judge: "first" },
-    runtimes: { first: runtime("first", !contractFields.idle), mute: runtime("mute", false, "no verdict") },
+    runtimes: { first: runtime("first", !contractFields.idle), asking: runtime("asking", false, JSON.stringify({ status: "blocked_context", summary: "missing", verification: [], artifacts: [], missingContext: ["extra.txt"] })), mute: runtime("mute", false, "no verdict") },
     nodes: [
       { id: "build", type: "backend", gate: { enabled: false, maxRevisions: 0 }, ...overrides },
       { id: "after", type: "backend", dependsOn: ["build"], gate: { enabled: false, maxRevisions: 0 }, taskPacket: packet({ writeFiles: ["work.txt"], verification: [command("process.exit(1)")] }) },
@@ -98,6 +98,16 @@ test("a new worker is declared and takes the node over", async () => {
   const moved = await run.amend("build", { worker: "second", runtimes: { second: run.second } });
   assert.equal(moved.states.get("build")?.status, "done");
   assert.deepEqual(run.workers().slice(0, 2), ["first", "second"]);
+});
+
+test("a node that lacked context gets the file and a worker, and what waited for it runs", async () => {
+  const run = await stopped("amend-scope", { runtime: "asking", taskPacket: packet({ writeFiles: ["work.txt"], verification: [HAS_WORK] }) });
+  assert.equal(run.states.get("build")?.error?.code, "context_missing");
+  assert.equal(run.states.get("after")?.status, "blocked");
+  const widened = await run.amend("build", { readFiles: ["contract.json", "README.md"], worker: "first" });
+  assert.equal(widened.states.get("build")?.status, "done");
+  assert.deepEqual(run.workers(), ["asking", "first", "first"]);
+  assert.equal(widened.states.get("after")?.error?.code, "verification_failed", "the dependent left its block and ran");
 });
 
 test("a new judge reviews the work that is already there", async () => {
