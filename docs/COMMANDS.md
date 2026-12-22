@@ -60,7 +60,11 @@ then drive the run's DAG. Use it to start a run; `--detach` is the normal shape
 for a host scheduler. With `--base-ref`, the contract is validated against
 that ref instead of the checkout, so a contract whose `readFiles` name a file
 a predecessor phase produced there launches without the checkout ever holding
-it.
+it. Before it creates anything, the launch runs `sharedVerification` once on
+the base, in a worktree and with only the variables each command declares, and
+refuses with `base_verification_red` and the output when one already fails:
+every node would be rejected for it. `campaign supervise` does the same per
+contract.
 
 | Flag | Value | Effect | Default |
 | --- | --- | --- | --- |

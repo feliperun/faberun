@@ -8,6 +8,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { modelsCommand } from "./harnesses/catalogue.mjs";
+import { assertBaseVerified } from "./engine/base-proof.mjs";
 import { bulkReadCommand } from "./engine/bulk-read.mjs";
 import { checkCommand } from "./cli/check.mjs";
 import { doctorCommand, environmentPreflight, notifyTransportCheck, reachableRuntimes, timeVerificationCommands } from "./host/preflight.mjs";
@@ -443,6 +444,9 @@ async function main(argv) {
     if (!hasDetachedBootstrapNonce()) {
       const pruned = pruneIntegratedRunWorktrees(contract.cwd, runsRoot(contract.cwd));
       if (pruned.length) process.stdout.write(`${prunedLine(pruned)}\n`);
+      // Here and not in the controller: a detached one would hold its launcher
+      // past the bootstrap wait, and would refuse after the run exists.
+      if (!existsSync(runDir)) await assertBaseVerified(contract, baseRef);
     }
     if (values.detach === true) {
       if (existsSync(runDir)) throw new Error(`run already exists: ${runDir}`);

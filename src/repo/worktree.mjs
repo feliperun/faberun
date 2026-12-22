@@ -223,7 +223,7 @@ export function createAttemptWorktree({ repo, runDir, runId, nodeId, attempt, ba
   } else {
     runGit(["-C", repo, "worktree", "add", path, "-b", branch, base ?? runRefName(runId)]);
   }
-  prepareWorktreeEnvironment(repo, path, runDir);
+  prepareWorktreeEnvironment(repo, path, runCarryFiles(runDir));
   carryDeclaredReads(repo, path, declaredReads ?? []);
   return { status: "ready", path, branch, commit: gitHead(path), baseSha: base ?? runRefSha };
 }
@@ -248,10 +248,10 @@ export function createAttemptWorktree({ repo, runDir, runId, nodeId, attempt, ba
  * the contract could only run the gate's absolute check, and a regression the
  * baseline comparison would have caught reached the end of the run.
  *
- * @param {string} repo @param {string} path @param {string} runDir @returns {void}
+ * @param {string} repo @param {string} path @param {string[]} carryFiles @returns {void}
  */
-function prepareWorktreeEnvironment(repo, path, runDir) {
-  carryDeclaredReads(repo, path, runCarryFiles(runDir));
+function prepareWorktreeEnvironment(repo, path, carryFiles) {
+  carryDeclaredReads(repo, path, carryFiles);
   const source = join(repo, "node_modules");
   if (!existsSync(source)) return;
   const target = join(path, "node_modules");
@@ -514,7 +514,7 @@ export function createCandidateWorktree({ repo, runDir, runId, ref = candidateRe
   const path = candidateWorktreePath(runDir, runId);
   mkdirSync(dirname(path), { recursive: true });
   runGit(["-C", repo, "worktree", "add", "--detach", path, ref]);
-  prepareWorktreeEnvironment(repo, path, runDir);
+  prepareWorktreeEnvironment(repo, path, runCarryFiles(runDir));
   return path;
 }
 
@@ -533,8 +533,21 @@ export function createCheckWorktree({ repo, runDir, runId, nodeId, workspace, tr
     "commit-tree", tree, "-p", "HEAD", "-m", `chore(faberun): check ${nodeId}`,
   ]);
   runGit(["-C", repo, "worktree", "add", "--detach", path, commit]);
-  prepareWorktreeEnvironment(repo, path, runDir);
+  prepareWorktreeEnvironment(repo, path, runCarryFiles(runDir));
   return path;
+}
+
+/**
+ * A detached worktree of the ref a run would be cut from.
+ *
+ * @param {{repo: string, path: string, ref: string, carryFiles: string[]}} args
+ * @returns {void}
+ */
+export function createBaseWorktree({ repo, path, ref, carryFiles }) {
+  removeWorktree(repo, path);
+  mkdirSync(dirname(path), { recursive: true });
+  runGit(["-C", repo, "worktree", "add", "--detach", path, ref]);
+  prepareWorktreeEnvironment(repo, path, carryFiles);
 }
 
 /** @param {string} repo @param {string|null|undefined} path @returns {void} */

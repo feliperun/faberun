@@ -231,3 +231,15 @@ export function candidateWorktreePath(runDir, runId) {
 export function checkWorktreePath(runDir, runId, nodeId) {
   return join(worktreeRoot(runDir, runId), `.check-${nodeId}`);
 }
+
+/**
+ * The detached worktree a launch proves its base in, gone before the run
+ * directory exists.
+ *
+ * @param {string} runDir
+ * @param {string} runId
+ * @returns {string}
+ */
+export function baseWorktreePath(runDir, runId) {
+  return join(worktreeRoot(runDir, runId), ".base");
+}

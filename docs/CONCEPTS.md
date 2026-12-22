@@ -83,6 +83,9 @@ definitions of done. It is written as `contract.json`, checked by `validate` and
 a `packetHash`. The invariant: a contract is authored once, checked for a
 digest, and frozen; the stored copy is self-contained, and the runner validates
 the packet hash on load so an interrupted run resumes against the same graph.
+A contract whose `sharedVerification` is already red on the launch base is
+refused before the run exists, unless the command carries `redOnBase` with the
+reason.
 See [contract.md](../skills/faberun/references/contract.md) and
 [COMMANDS.md](COMMANDS.md#validate).
 

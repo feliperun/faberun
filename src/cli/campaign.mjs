@@ -25,6 +25,7 @@ import { DEFAULT_WAKE_POLL_MS, watchCampaignWake } from "../campaign/watch.mjs";
 import { allowanceEventFields, sampleAllowance } from "../seat/allowance.mjs";
 import { detectOperatorHarness } from "../seat/harnesses.mjs";
 import { detachArgv, detachSelf, waitForBootstrap } from "./launch.mjs";
+import { assertBaseVerified } from "../engine/base-proof.mjs";
 import { readJsonTolerant } from "../util.mjs";
 
 const SYNC_OUTPUT_MAX_BYTES = 8000;
@@ -424,7 +425,8 @@ async function supervise(campaignId, values) {
     allowMain: values.allowMain === true,
     refreshController: values.refreshController === true,
     emit: (line) => process.stdout.write(`${line}\n`),
-    launch: async (contractPath, { baseRef, runDir }) => {
+    launch: async (contractPath, { baseRef, runDir, contract }) => {
+      await assertBaseVerified(contract, baseRef ?? undefined);
       const child = detachSelf("run", contractPath, baseRef ? ["--base-ref", baseRef] : []);
       if (child.pid === undefined) throw new Error("detached run has no pid");
       await waitForBootstrap(runDir, child.pid, child);

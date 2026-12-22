@@ -99,7 +99,7 @@ const VERIFICATION_ENV_BASE_NAMES = Object.freeze([
  * @param {VerificationCommand} command
  * @returns {Record<string, string>}
  */
-function verificationEnv(command) {
+export function verificationEnv(command) {
   const names = new Set([...(command.env ?? []), ...VERIFICATION_ENV_BASE_NAMES]);
   /** @type {Record<string, string>} */
   const env = {};

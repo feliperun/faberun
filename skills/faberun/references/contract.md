@@ -54,9 +54,8 @@ recorded result by position instead of re-running it — never by comparing argv
 strings, since a joined argv loses shell semantics. A schema-1 string item is
 rejected. There is no spend ceiling in the schema: no `maxInputTokens`,
 `maxCostUsd`, or `usagePolicy`. `timeoutSec` and `stallTimeoutSec` bound an
-attempt; a spent allowance is handled by runtime re-tiering (below). `usage.jsonl` records
-tokens and cost per invocation for **reporting only** — no control path reads
-it.
+attempt; a spent allowance is handled by runtime re-tiering (below). `usage.jsonl` is
+**reporting only**: no control path reads it.
 
 At the contract level, `sharedVerification` is the same command schema as
 `finalVerification`, appended to every node's attempt and integration-candidate
@@ -64,9 +63,11 @@ verification after the packet's own commands and before `finalVerification`,
 which only the phase-terminal node carries. Declare it for the fast repository
 ratchets: a node whose write
 set breaks a rule then fails on its own attempt instead of on the
-phase-terminal node's full suite. Both sets count in the node budget and in
-`preflight --time-verification`. `carryFiles` (up to 32 relative paths) copies
-ignored files a verification reads, such as a `.env`, into every worktree.
+phase-terminal node's full suite. `run` proves it on the base first and
+refuses a red one, unless that command carries `redOnBase: "<why>"`. Both sets
+count in the node budget and `preflight --time-verification`. `carryFiles` (up
+to 32 relative paths) copies ignored files a verification reads, such as a
+`.env`, into every worktree.
 
 ## Task packets
 
@@ -97,7 +98,7 @@ discovery packet has empty `writeFiles`; with an empty `readFiles` it may
 read the repository read-only to produce an execution packet — the one
 exception to closed scope — otherwise it is closed to the listed files. Each
 `verification` entry is `{argv, cwd?, timeoutSec? (default 120, max 1800),
-repeat? (default 1, max 8), env?, requirementId?}` — at most 32 commands
+repeat? (default 1, max 8), env?, requirementId?, redOnBase?}` — at most 32 commands
 (shared and final sets included), 64
 argv items, 32 KiB argv bytes per command. `requirementId` names the requirement the
 command proves, so `contract validate` can report two copies of one proof
@@ -203,8 +204,7 @@ to run tests that start and terminate child processes, and
   Executable
   override: `executable` or `FABERUN_CLAUDE_BIN`. It disables slash
   commands, MCP, and settings files on every invocation and restricts tools to
-  `runtime.tools` (default `Read, Edit, Write, Bash, Glob, Grep`); `--bare` is
-  never used because it also disables the tool-policy hook.
+  `runtime.tools` (default `Read, Edit, Write, Bash, Glob, Grep`).
 - `codex`: `sandbox` (`read-only`, `workspace-write` default,
   `danger-full-access`); arbitrary `config` entries serialize as `-c
   key=value`; disables browser/computer-use/app/sub-agent tooling and MCP by
@@ -215,15 +215,14 @@ to run tests that start and terminate child processes, and
   (`zcode --prompt --json`; `executable` / `FABERUN_ZCODE_BIN` override).
   Model and endpoint travel
   as `ZCODE_MODEL` (`config.provider`/model, default `glm`/model; a `[1m]` model
-  suffix is stripped — the provider reports the context window itself) and
+  suffix is stripped) and
   `ZCODE_BASE_URL` (default the Z.ai Anthropic-compatible endpoint); the token
   rides the provider-derived `${PROVIDER}_API_KEY` variable built from
   `config["auth_token.env_key"]` (default `ZAI_API_KEY`). `permissionMode`
   maps to `--mode` (`build`/`edit`/`plan`/`yolo`; default `yolo` — a judge
-  runtime declares `plan`). No schema flag and no tool policy, and the CLI's
-  `--settings`/hooks surface stays unwired:
-  `structuredOutput`/`toolPolicy` are `false`, judges arbitrate through the
-  prompt-embedded schema, and a `toolPolicy` requirement rejects the runtime.
+  runtime declares `plan`). `structuredOutput` and `toolPolicy` are
+  `false`: the judge schema travels in the prompt, and a `toolPolicy`
+  requirement rejects the runtime.
   Continuation resumes `sess_…` ids. Mid-run metering reads zero; usage
   settles from the terminal result.
 - `agy`: the installed `agy` CLI (or `FABERUN_AGY_BIN`); optional
@@ -265,9 +264,8 @@ summaries forward, never a continuation ID.
 
 `runtimes[<id>].fallback` names at most one other runtime id — the single hop
 a role takes on provider exhaustion at execution time; a self-loop is
-rejected outright. Runtimes can chain (a fallback whose fallback names a third,
-and so on); validation walks that chain for a gated worker and rejects a cycle,
-but does not walk a chain no gated worker reaches, or a judge's. `tier` groups runtimes
+rejected outright. Runtimes can chain; validation walks a gated worker's
+chain and rejects a cycle, and does not walk a judge's. `tier` groups runtimes
 for composed re-tiering (cheaper tiers first); `costRank` breaks ties. A
 worker fallback is taken unconditionally once reachable and unattempted this
 revision. A judge fallback is admissible only when it differs in vendor from
