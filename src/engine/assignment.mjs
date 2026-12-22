@@ -121,7 +121,7 @@ export function composeRuntimeAssignments(contract, availability) {
         judge: {
           strategy: composedJudge ? (fromList ? "judge-list" : "priority") : judgeSource !== null ? "declared" : null,
           reason: composedJudge
-            ? (fromList ? `judge list: chose ${assignment.judge}` : "discovery: strongest available runtime")
+            ? (fromList ? `judge list: chose ${assignment.judge}` : `discovery: ${node?.gate.risk === "high" ? "strongest available judge, for a high-risk node" : "judge above the worker's tier"}`)
             : /** @type {string} */ (judgeSource ?? "no judge required"),
         },
       };

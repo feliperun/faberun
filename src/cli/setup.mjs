@@ -24,7 +24,7 @@ import {
   availableCandidates,
   cheapest,
   discoverRuntimes,
-  strongest,
+  judgeByRisk,
 } from "../engine/runtime-discovery.mjs";
 import { effectiveProvider } from "../contract/provider.mjs";
 import { boundedGitSync } from "../repo/worktree.mjs";
@@ -310,7 +310,7 @@ export function mergeExistingConfig(existing, availability) {
 /**
  * The judge default for the interactive prompt and `--yes`: the recorded judge
  * when it is still available and still a different vendor than `workerId`,
- * otherwise the strongest cross-vendor candidate as today.
+ * otherwise the judge an ordinary node would get.
  *
  * @param {{judge: string}} kept
  * @param {string} workerId
@@ -323,7 +323,7 @@ function keptJudgeDefault(kept, workerId, candidates) {
 }
 
 /**
- * The strongest available runtime whose vendor differs from the worker's. An
+ * The judge an ordinary node of this worker gets, always of another vendor. An
  * empty string means no cross-vendor runtime is available, which the caller
  * turns into a refusal.
  *
@@ -336,7 +336,7 @@ function defaultJudge(workerId, candidates) {
   if (worker === undefined) return "";
   const vendor = effectiveProvider(worker);
   if (vendor === undefined) return "";
-  return strongest(candidates, vendor)?.id ?? "";
+  return judgeByRisk(candidates.filter(({ runtime }) => effectiveProvider(runtime) !== vendor), worker, false)?.id ?? "";
 }
 
 /**

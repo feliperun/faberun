@@ -85,8 +85,8 @@ const PLAN_SCRATCH_DIR_NAME = ".faberun-plan";
 /**
  * No taskKind/riskTier row is opinionated by default: absent an operator
  * `--runtime-defaults` instruction, every sized node routes through plain
- * availability discovery (`resolveRuntimes`'s cheapest worker, strongest
- * cross-vendor judge). A default table cannot safely name a `prefer` runtime
+ * availability discovery (`resolveRuntimes`'s cheapest worker, and a
+ * cross-vendor judge by risk). A default table cannot safely name a `prefer` runtime
  * id without knowing the operator's own catalogue, so "small default" here
  * means empty rather than guessed.
  */

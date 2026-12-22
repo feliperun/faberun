@@ -333,7 +333,7 @@ prompts and takes the flags or defaults.
 | `--yes` | none | Skip the questions and take the flags or defaults. | off |
 | `--harnesses` | comma-separated ids | Enable these harnesses. | every available harness |
 | `--worker` | runtime id | Default worker runtime. | cheapest available candidate |
-| `--judge` | runtime id | Default judge runtime; must differ in vendor from the worker. | strongest cross-vendor candidate |
+| `--judge` | runtime id | Default judge runtime; must differ in vendor from the worker. | cheapest cross-vendor candidate above the worker's tier |
 | `--no-skill` | none | Do not register the `faberun` skill. | registration offered |
 | `--json` | none | Emit the report as one object, including `skills`; never prompts. | off |
 Reads the host and writes `$FABERUN_HOME/config.json` and the skill links or

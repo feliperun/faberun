@@ -245,14 +245,22 @@ failures never trigger failover. See
 [contract.md](../skills/faberun/references/contract.md) and
 [operations.md](../skills/faberun/references/operations.md).
 
+## Judge by risk
+
+An omitted judge follows the node's risk. A gate with `risk: "high"` gets the
+strongest runtime of another vendor, ahead of a weaker machine `judge`; use it
+for money, permissions, security and data that cannot be recovered. Any other
+gate gets the machine's `judge`, or the cheapest runtime above the worker's
+tier. A frozen plan sets it from the node's `riskTier`. A judge the contract
+names, or a `judges` list, is the author's choice and is not changed.
+
 ## Judge list (R18)
 
 A contract's `judges` (or, absent that, the machine config's own `judges`
 written by `faberun setup`) is a static, ordered list of runtime ids read only
 for a node whose judge is otherwise omitted (no `gate.runtime`, no
 `runtimeDefaults.judge`); either governs `composeAssignments`' choice outright,
-ahead of its own single `config.judge` preference and strongest-candidate
-default, and the contract's own list wins over the machine's. Once a list
+ahead of its own single `config.judge` preference and `judgeByRisk` default, and the contract's own list wins over the machine's. Once a list
 governs a node, its pick is final: `composeAssignments` never falls through to
 those other candidates, and an exhausted list (every entry skipped) blocks the
 node (`runtime_assignment_judge_unavailable`) rather than silently handing it a

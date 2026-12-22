@@ -161,7 +161,8 @@ them from the discovery catalogue (`DISCOVERY_RUNTIME_DEFINITIONS`:
 `dsh-deepseek`, `zcode-glm`, `agy-gemini` at tier 1, `codex-gpt` and
 `claude-sonnet` at tier 2; available when the binary answers and every
 `config["*.env_key"]` it names is set): the cheapest available runtime
-executes, the strongest runtime of a *different vendor* judges, persisted in
+executes, a runtime of a *different vendor* judges (the cheapest above the worker's
+tier, or the strongest on a `gate.risk: "high"` node), persisted in
 `routing.assignments`; no admissible cross-vendor judge fails by name
 (`runtime_assignment_judge_unavailable`).
 
@@ -315,6 +316,7 @@ offered to a second node, so one session runs one turn.
 attempts after a red verification, and `{ enabled: false, maxRevisions: 0 }`
 makes the first red one final. A last attempt that fixed the previous failure
 and failed another earns one more, once. A gate object accepts `runtime` (the judge),
+`risk` (`"high"` for money, permissions or security),
 `review` (`none`/`advisory`/`blocking`, default `advisory`), `failOn`
 (default `["critical"]`) and `maxRevisions`. `advisory` records the verdict
 and still settles `done` on deterministic verification alone, never

@@ -55,7 +55,7 @@ const REPLAY_POLICIES = new Set(["safe", "reconcile", "never"]);
  * been cut and retried once.
  */
 export const DEFAULT_MAX_TURNS = 150;
-const GATE_FIELDS = new Set(["enabled", "runtime", "review", "failOn", "maxRevisions", "requiredCapabilities", "skipWhen"]);
+const GATE_FIELDS = new Set(["enabled", "runtime", "review", "failOn", "maxRevisions", "requiredCapabilities", "skipWhen", "risk"]);
 const GATE_REVIEWS = new Set(["none", "advisory", "blocking"]);
 
 /** @typedef {Record<string, unknown>} JsonObject */
@@ -70,7 +70,7 @@ const GATE_REVIEWS = new Set(["none", "advisory", "blocking"]);
 
 /** @typedef {{harness: "claude"|"codex"|"agy"|"dsh"|"fx"|"zcode"|"exec-jsonl"|"replay", model: string, reasoning?: string, sandbox?: "read-only"|"workspace-write"|"danger-full-access", permissionMode?: string, config?: Record<string, unknown>, printTimeout?: string, tools?: string[], executable?: string, args?: string[], versionArgs?: string[], maxArgvPromptBytes?: number, requiredCapabilities?: CapabilityRequirements, costRank?: number, fallback?: string, vendor: string, tier?: number|string, stallTimeoutSec?: number, maxConcurrent?: number, envPassthrough?: string[]}} ValidatedRuntime */
 
-/** @typedef {{enabled: boolean, review?: ("none"|"advisory"|"blocking"), runtime?: string, failOn?: ("minor"|"major"|"critical")[], maxRevisions?: number, requiredCapabilities?: CapabilityRequirements, skipWhen?: {verificationGreen: true, maxChangedPaths: number}}} ValidatedGate */
+/** @typedef {{enabled: boolean, review?: ("none"|"advisory"|"blocking"), runtime?: string, failOn?: ("minor"|"major"|"critical")[], maxRevisions?: number, risk?: "high", requiredCapabilities?: CapabilityRequirements, skipWhen?: {verificationGreen: true, maxChangedPaths: number}}} ValidatedGate */
 
 /** @typedef {{id: string, type: string, phase: string, requirementIds?: string[], runtime?: string, dependsOn: string[], taskPacket: TaskPacket, taskPacketFile?: string, prompt: string, definitionOfDone: import("./definition-of-done.mjs").DefinitionOfDoneItem[], gate: ValidatedGate, timeoutSec?: number, maxTurns?: number, requiredCapabilities: CapabilityRequirements, packetHash: string, sourceIdentity: SourceIdentity, replayPolicy: "safe"|"reconcile"|"never", sameProviderReview: boolean, humanStep?: {step: string, command: string}}} ValidatedNode */
 
@@ -512,6 +512,7 @@ function validateGate(gate, runtimes, index, nodeId) {
   }
   const review = /** @type {("none"|"advisory"|"blocking")} */ (gate.review ?? "advisory");
   if (gate.runtime !== undefined) requireRuntime(runtimes, gate.runtime, `nodes[${index}].gate.runtime`);
+  if (gate.risk !== undefined && gate.risk !== "high") throw new TypeError(`nodes[${index}].gate.risk must be "high" when present`);
   const failOnValue = /** @type {unknown} */ (gate.failOn ?? ["critical"]);
   if (!Array.isArray(failOnValue) || failOnValue.some((value) => !["minor", "major", "critical"].includes(value))) {
     throw new TypeError(`nodes[${index}].gate.failOn contains an invalid severity`);
@@ -534,6 +535,7 @@ function validateGate(gate, runtimes, index, nodeId) {
     runtime: /** @type {string|undefined} */ (gate.runtime),
     failOn,
     maxRevisions: nonNegativeInteger(gate.maxRevisions ?? 1, `nodes[${index}].gate.maxRevisions`),
+    ...(gate.risk === "high" ? { risk: gate.risk } : {}),
     skipWhen: validateGateSkipWhen(gate.skipWhen, `nodes[${index}].gate.skipWhen`),
     requiredCapabilities: validateCapabilityRequirements(
       /** @type {import("../harnesses/index.mjs").CapabilityRequirements|undefined} */ (gate.requiredCapabilities),

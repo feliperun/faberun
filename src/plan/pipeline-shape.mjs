@@ -63,6 +63,7 @@ export function toContractNode(node, phase, assignment) {
     : {
       review: riskTier === "high" ? "blocking" : "advisory",
       failOn: riskTier === "high" ? ["major", "critical"] : ["critical"],
+      ...(riskTier === "high" ? { risk: "high" } : {}),
       ...(assignment?.judge ? { runtime: assignment.judge } : {}),
     };
   return {
