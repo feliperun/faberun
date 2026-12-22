@@ -2,6 +2,13 @@
 
 release-please generates the entries below from Conventional Commits.
 
+## [0.37.0](https://github.com/feliperun/faberun/compare/v0.36.0...v0.37.0) (2026-12-22)
+
+
+### Features
+
+* prove less twice, correct a run in place and choose the judge by risk ([428c1e4](https://github.com/feliperun/faberun/commit/428c1e4e46320b05d7ba15c457da4ee23a095061))
+
 ## [0.36.0](https://github.com/feliperun/faberun/compare/v0.35.0...v0.36.0) (2026-12-19)
 
 
